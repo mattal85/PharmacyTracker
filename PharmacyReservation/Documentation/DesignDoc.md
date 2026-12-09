@@ -37,7 +37,7 @@ Na potrzeby projektu przyjmuję następujące założenia:
 9. Klient może rozpocząć korzystanie z systemu bez zakładania konta.
 10. Interfejs użytkownika nie jest częścią zakresu projektu.
 11. Szczegóły integracji z apteką, operatorem płatności i przewoźnikiem zależą od udostępnianych przez nich kontraktów API.
-
+12. System obsługuje wyłącznie produkty dostępne bez recepty, które mogą zostać legalnie dostarczane przez kuriera do domu.
 ---
 
 ## 2. Wymagania
@@ -118,7 +118,7 @@ System powinien przechowywać i przekazywać wyłącznie dane niezbędne do real
 - RPO (Recovery Point Objective): 0 minut.
 - RTO (Recovery Time Objective): 30 minut.
 
-### NFR-10 Utrzymywalność
+#### NFR-10 Utrzymywalność
 
 Logika biznesowa powinna być podzielona na niezależne moduły umożliwiające ich rozwój, testowanie oraz ewentualne wydzielenie do osobnych usług w przyszłości.
 
@@ -176,9 +176,64 @@ System komunikuje się z trzema głównymi usługami:
 
 Każda integracja powinna być odizolowana za pomocą dedykowanego adaptera, np. `IPharmacyClient`, `IPaymentClient` i `ICourierClient`.
 
+### 3.4. Diagram architektury wysokiego poziomu
+```mermaid
+    flowchart TB
+    Customer["Klient"]
+
+    subgraph System["Pharmacy Ordering System"]
+        API["ASP.NET Core API"]
+
+        subgraph Modules["Moduły logiczne"]
+            Catalog["Catalog"]
+            Cart["Cart"]
+            Order["Order"]
+            Reservation["Reservation"]
+            Payment["Payment"]
+            Delivery["Delivery"]
+            Notification["Notification"]
+        end
+
+        Worker["Background Worker"]
+        SignalR["SignalR Hub"]
+
+        DB[("SQL Server")]
+        Redis[("Redis")]
+    end
+
+    Pharmacy["Pharmacy API"]
+    PaymentProvider["Payment Provider API"]
+    Courier["Courier API"]
+
+    Customer -->|"HTTPS / REST"| API
+    API --> Modules
+
+    API -->|"Read / Write"| DB
+    Worker -->|"Read / Write"| DB
+
+    API -->|"Cache"| Redis
+    Worker -->|"Cache"| Redis
+
+    API -->|"Real-time connection"| SignalR
+    SignalR -->|"Status / Location updates"| Customer
+
+    API -->|"Catalog / Reservation / Order"| Pharmacy
+    API -->|"Create payment"| PaymentProvider
+    API -->|"Create delivery"| Courier
+
+    Pharmacy -->|"Webhook / Events"| API
+    PaymentProvider -->|"Payment webhook"| API
+    Courier -->|"Status / Location webhook"| API
+
+    Worker -->|"Retry / Reservation expiration"| Pharmacy
+    Worker -->|"Retry / Payment operations"| PaymentProvider
+    Worker -->|"Retry / Delivery operations"| Courier
+```
+
 ---
 
 ## 4. Przepływ biznesowy
+
 
 ### 4.1. Przeglądanie produktów i koszyk
 
@@ -294,116 +349,373 @@ Po otrzymaniu potwierdzenia dostarczenia system aktualizuje status dostawy i zam
 
 Klient otrzymuje powiadomienie o zakończeniu realizacji zamówienia.
 
+### 4.9. Anulowanie zamówienia i zwrot płatności
+
+W przypadku anulowania zamówienia lub niepowodzenia realizacji system powinien:
+- zwolnić rezerwację w aptece;
+- zainicjować zwrot płatności przez operatora;
+- zaktualizować status zamówienia i powiadomić klienta.
+
+### 4.10. Diagram stanów zamówienia
+
+```mermaid
+sequenceDiagram
+    autonumber
+
+    actor Customer as Klient
+    participant API as ASP.NET Core API
+    participant DB as SQL Server
+    participant Pharmacy as Pharmacy API
+    participant Payment as Payment Provider API
+    participant Worker as Background Worker
+    participant Courier as Courier API
+
+    Customer->>API: PlaceOrder
+    API->>DB: Create Order
+    DB-->>API: OrderId
+
+    API->>Pharmacy: ReserveItems(IdempotencyKey)
+
+    alt Rezerwacja udana
+        Pharmacy-->>API: ReservationId, ExpiresAt
+        API->>DB: Save Reservation
+        API->>DB: Set Order = PendingPayment
+
+        API->>Payment: CreatePayment(OrderId, Amount)
+        Payment-->>API: PaymentUrl, ExternalPaymentId
+
+        API-->>Customer: PaymentUrl
+
+        Customer->>Payment: Complete payment
+        Payment->>API: Payment Webhook
+
+        API->>API: Verify signature and payment data
+        API->>DB: Check event idempotency
+
+        alt Payment successful
+            API->>DB: Update Payment = Paid
+            API->>DB: Update Order = Paid
+            API->>DB: Save Outbox event
+            API-->>Payment: HTTP 200
+
+            Worker->>DB: Read Outbox
+            Worker->>Pharmacy: SubmitOrder
+            Pharmacy-->>Worker: OrderAccepted
+
+            Pharmacy->>API: OrderReadyForPickup
+            API->>DB: Update Order = ReadyForPickup
+
+            API->>Courier: CreateDelivery
+            Courier-->>API: ExternalDeliveryId
+
+            API->>DB: Save Delivery
+            API->>DB: Update Order = InDelivery
+
+            Courier->>API: DeliveryStatusUpdate
+            API->>DB: Update Delivery and Order
+
+        else Payment failed
+            API->>DB: Update Payment = Failed
+            API->>DB: Update Order = PaymentFailed
+            API->>DB: Save Outbox event
+            API-->>Payment: HTTP 200
+
+            Worker->>Pharmacy: ReleaseReservation
+            Pharmacy-->>Worker: ReservationReleased
+        end
+
+    else Reservation failed
+        Pharmacy-->>API: ReservationFailed
+        API->>DB: Update Order = Canceled
+        API-->>Customer: Order rejected
+    end
+```
+
 ---
 
 ## 5. Model danych
+Poniższy model przedstawia najważniejsze encje przechowywane w lokalnej bazie danych systemu. Nie obejmuje wewnętrznych tabel apteki, operatora płatności ani przewoźnika. System przechowuje wyłącznie dane niezbędne do obsługi zamówień, płatności, rezerwacji i dostaw oraz lokalne odwzorowania operacji realizowanych przez systemy zewnętrzne.
 
-Poniższy model przedstawia najważniejsze encje przechowywane w naszej bazie danych. Nie obejmuje wewnętrznych tabel apteki, operatora płatności ani przewoźnika.
+Model został zaprojektowany z uwzględnieniem możliwości obsługi klientów niezalogowanych, ponawiania operacji integracyjnych, przetwarzania webhooków oraz odtwarzania historii realizacji zamówienia.
 
-### 5.1. Order
+### 5.1. Cart
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Identyfikator zamówienia. |
-| PharmacyId | Guid | Identyfikator apteki. |
-| CustomerId | Guid? | Identyfikator klienta, jeśli jest zalogowany. |
-| GuestSessionId | string? | Identyfikator sesji gościa. |
-| Status | OrderStatus | Aktualny status zamówienia. |
-| TotalAmount | decimal | Łączna wartość zamówienia. |
-| Currency | string | Waluta. |
-| CreatedAt | DateTime | Data utworzenia. |
-| UpdatedAt | DateTime | Data ostatniej aktualizacji. |
+Encja `Cart` reprezentuje koszyk klienta przed złożeniem zamówienia. Koszyk nie powoduje rezerwacji produktów w aptece. Przechowuje jedynie wybrane produkty i ich ilości.
 
-### 5.2. OrderItem
+| Pole           | Typ       | Opis                                               |
+| -------------- | --------- | -------------------------------------------------- |
+| Id             | Guid      | Identyfikator koszyka.                             |
+| CustomerId     | Guid?     | Identyfikator zalogowanego klienta, jeśli dotyczy. |
+| GuestSessionId | string?   | Identyfikator sesji niezalogowanego klienta.       |
+| PharmacyId     | Guid      | Identyfikator wybranej apteki.                     |
+| CreatedAt      | DateTime  | Data utworzenia koszyka.                           |
+| UpdatedAt      | DateTime  | Data ostatniej aktualizacji.                       |
+| ExpiresAt      | DateTime? | Data wygaśnięcia koszyka.                          |
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Identyfikator pozycji. |
-| OrderId | Guid | Identyfikator zamówienia. |
-| ProductId | string | Identyfikator produktu w aptece. |
-| ProductName | string | Snapshot nazwy produktu. |
-| UnitPrice | decimal | Cena jednostkowa z chwili składania zamówienia. |
-| Quantity | int | Zamówiona ilość. |
+### 5.1.1. CartItem
+
+| Pole        | Typ     | Opis                                      |
+| ----------- | ------- | ----------------------------------------- |
+| Id          | Guid    | Identyfikator pozycji koszyka.            |
+| CartId      | Guid    | Identyfikator koszyka.                    |
+| ProductId   | string  | Identyfikator produktu w systemie apteki. |
+| ProductName | string  | Nazwa produktu.                           |
+| UnitPrice   | decimal | Aktualnie prezentowana cena jednostkowa.  |
+| Quantity    | int     | Wybrana ilość.                            |
+
+Dane w koszyku mają charakter tymczasowy. Cena i dostępność produktów muszą zostać ponownie zweryfikowane podczas składania zamówienia. Koszyk nie jest źródłem prawdy o cenach ani dostępności produktów.
+
+W przypadku przechowywania koszyków w Redis encje te mogą być odwzorowane jako struktury danych Redis zamiast tabel SQL Server.
+
+### 5.2. Order
+
+Encja `Order` reprezentuje zamówienie złożone przez klienta i stanowi centralny element modelu danych.
+
+| Pole               | Typ         | Opis                                                                     |
+| ------------------ | ----------- | ------------------------------------------------------------------------ |
+| Id                 | Guid        | Identyfikator zamówienia.                                                |
+| PharmacyId         | Guid        | Identyfikator apteki, w której realizowane jest zamówienie.              |
+| CustomerId         | Guid?       | Identyfikator klienta, jeśli jest zalogowany.                            |
+| GuestSessionId     | string?     | Identyfikator sesji gościa.                                              |
+| Status             | OrderStatus | Aktualny status zamówienia.                                              |
+| TotalAmount        | decimal     | Łączna wartość zamówienia.                                               |
+| Currency           | string      | Waluta zamówienia.                                                       |
+| IdempotencyKey     | string      | Klucz zabezpieczający przed utworzeniem zduplikowanego zamówienia.       |
+| Version            | int         | Wersja rekordu wykorzystywana do optymistycznej kontroli współbieżności. |
+| CancellationReason | string?     | Przyczyna anulowania zamówienia.                                         |
+| CreatedAt          | DateTime    | Data utworzenia zamówienia.                                              |
+| UpdatedAt          | DateTime    | Data ostatniej aktualizacji.                                             |
+
+`IdempotencyKey` pozwala rozpoznać ponowione żądanie złożenia tego samego zamówienia. Wartość powinna być unikalna w odpowiednim zakresie, np. dla klienta lub sesji.
+
+`Version` może być wykorzystany do wykrywania równoczesnych zmian statusu zamówienia przez API i Background Workera.
+
+### 5.3. OrderItem
+
+Encja `OrderItem` reprezentuje pojedynczą pozycję zamówienia.
+
+| Pole        | Typ     | Opis                                            |
+| ----------- | ------- | ----------------------------------------------- |
+| Id          | Guid    | Identyfikator pozycji.                          |
+| OrderId     | Guid    | Identyfikator zamówienia.                       |
+| ProductId   | string  | Identyfikator produktu w aptece.                |
+| ProductName | string  | Snapshot nazwy produktu.                        |
+| UnitPrice   | decimal | Cena jednostkowa z chwili składania zamówienia. |
+| Quantity    | int     | Zamówiona ilość.                                |
+| TotalPrice  | decimal | Łączna cena pozycji.                            |
 
 Dane produktu i cena powinny być zapisywane jako snapshot. Zmiana nazwy lub ceny produktu w katalogu nie może modyfikować historii zamówienia.
 
-### 5.3. Reservation
+`ProductId` jest identyfikatorem zewnętrznym pochodzącym z Pharmacy API. Nie oznacza to, że system powinien posiadać własną kopię całego katalogu produktów.
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Lokalny identyfikator rezerwacji. |
-| OrderId | Guid | Identyfikator zamówienia. |
-| ExternalReservationId | string | Identyfikator rezerwacji zwrócony przez Pharmacy API. |
-| Status | ReservationStatus | Lokalnie odwzorowany status rezerwacji. |
-| ExpiresAt | DateTime | Czas wygaśnięcia rezerwacji. |
-| CreatedAt | DateTime | Data utworzenia. |
+### 5.4. Reservation
+
+Encja `Reservation` reprezentuje lokalne odwzorowanie operacji rezerwacji wykonanej przez Pharmacy API.
+
+| Pole                  | Typ               | Opis                                                             |
+| --------------------- | ----------------- | ---------------------------------------------------------------- |
+| Id                    | Guid              | Lokalny identyfikator rezerwacji.                                |
+| OrderId               | Guid              | Identyfikator zamówienia.                                        |
+| ExternalReservationId | string?           | Identyfikator rezerwacji zwrócony przez Pharmacy API.            |
+| IdempotencyKey        | string            | Klucz zabezpieczający przed wielokrotnym utworzeniem rezerwacji. |
+| Status                | ReservationStatus | Lokalnie odwzorowany status rezerwacji.                          |
+| ExpiresAt             | DateTime?         | Czas wygaśnięcia rezerwacji.                                     |
+| CreatedAt             | DateTime          | Data utworzenia.                                                 |
+| UpdatedAt             | DateTime          | Data ostatniej aktualizacji.                                     |
 
 Ważne: `Reservation` jest lokalnym odwzorowaniem rezerwacji w systemie apteki. Nie jest źródłem prawdy o dostępności produktów.
 
-### 5.4. Payment
+W przypadku atomowej rezerwacji całego koszyka jedna encja `Reservation` reprezentuje całą operację. Jeżeli Pharmacy API nie obsługuje atomowej rezerwacji, system może utworzyć kilka rezerwacji dla jednego zamówienia.
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Identyfikator płatności. |
-| OrderId | Guid | Identyfikator zamówienia. |
-| ExternalPaymentId | string | Identyfikator płatności u operatora. |
-| Status | PaymentStatus | Status płatności. |
-| Amount | decimal | Kwota płatności. |
-| Currency | string | Waluta. |
-| CreatedAt | DateTime | Data utworzenia. |
-| UpdatedAt | DateTime | Data aktualizacji. |
+### 5.5. ReservationItem
 
-### 5.5. Delivery
+Encja `ReservationItem` reprezentuje produkt objęty konkretną operacją rezerwacji.
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Identyfikator dostawy. |
-| OrderId | Guid | Identyfikator zamówienia. |
-| ExternalDeliveryId | string | Identyfikator dostawy u przewoźnika. |
-| Status | DeliveryStatus | Status dostawy. |
-| CourierReference | string? | Identyfikator kuriera. |
-| TrackingUrl | string? | Link do śledzenia przesyłki. |
-| CreatedAt | DateTime | Data utworzenia. |
-| UpdatedAt | DateTime | Data aktualizacji. |
+| Pole                      | Typ                   | Opis                                             |
+| ------------------------- | --------------------- | ------------------------------------------------ |
+| Id                        | Guid                  | Identyfikator pozycji rezerwacji.                |
+| ReservationId             | Guid                  | Identyfikator lokalnej rezerwacji.               |
+| OrderItemId               | Guid                  | Identyfikator pozycji zamówienia.                |
+| ExternalReservationItemId | string?               | Identyfikator pozycji rezerwacji w Pharmacy API. |
+| Quantity                  | int                   | Liczba zarezerwowanych produktów.                |
+| Status                    | ReservationItemStatus | Status rezerwacji danej pozycji.                 |
 
-### 5.6. Address i dane klienta
+Rozdzielenie `Reservation` i `ReservationItem` umożliwia obsługę zarówno atomowej rezerwacji całego koszyka, jak i rezerwacji częściowych realizowanych w ramach Sagi.
 
-Dane kupującego, odbiorcy i faktury powinny być rozdzielone.
+Pozwala również określić, które pozycje zostały poprawnie zarezerwowane i które wymagają operacji kompensacyjnej.
 
-Przykładowo:
+### 5.6. Payment
 
-- `CustomerDetails` — dane osoby składającej zamówienie;
-- `DeliveryDetails` — dane odbiorcy i adres dostawy;
-- `InvoiceDetails` — opcjonalne dane do faktury.
+Encja `Payment` reprezentuje operację płatniczą realizowaną przez zewnętrznego operatora.
 
-Dane adresowe i rozliczeniowe zapisane przy zamówieniu powinny stanowić snapshot. Zmiana danych profilu klienta nie może wpływać na wcześniej złożone zamówienia.
+| Pole              | Typ           | Opis                                                            |
+| ----------------- | ------------- | --------------------------------------------------------------- |
+| Id                | Guid          | Identyfikator płatności.                                        |
+| OrderId           | Guid          | Identyfikator zamówienia.                                       |
+| ExternalPaymentId | string?       | Identyfikator płatności u operatora.                            |
+| IdempotencyKey    | string        | Klucz zabezpieczający przed wielokrotnym utworzeniem płatności. |
+| Status            | PaymentStatus | Status płatności.                                               |
+| Amount            | decimal       | Kwota płatności.                                                |
+| Currency          | string        | Waluta.                                                         |
+| CreatedAt         | DateTime      | Data utworzenia.                                                |
+| UpdatedAt         | DateTime      | Data aktualizacji.                                              |
 
-### 5.7. OutboxMessage
+Jedno zamówienie może posiadać więcej niż jedną próbę płatności. Pozwala to obsłużyć sytuacje, w których pierwsza próba zakończyła się niepowodzeniem, a klient rozpoczął kolejną.
 
-| Pole | Typ | Opis |
-|---|---|---|
-| Id | Guid | Identyfikator wiadomości. |
-| EventType | string | Typ zdarzenia. |
-| Payload | string | Dane zdarzenia. |
-| CreatedAt | DateTime | Data utworzenia. |
-| ProcessedAt | DateTime? | Data przetworzenia. |
-| RetryCount | int | Liczba prób publikacji. |
+Dane kart płatniczych nie są przechowywane w systemie.
 
-Tabela wspiera wzorzec Transactional Outbox, opisany w dalszej części dokumentu.
+### 5.7. Delivery
 
-### 5.7. Pharmacy
+Encja `Delivery` reprezentuje zlecenie dostawy przekazane do zewnętrznego przewoźnika.
 
-| Pole | Typ | Opis |
-|---------|---------|---------|
-| Id | Guid | Identyfikator apteki. |
-| Name | string | Nazwa apteki. |
-| Provider | PharmacyProvider | Typ lub dostawca integracji wykorzystywany przez aptekę. |
-| ExternalId | string | Identyfikator apteki w systemie zewnętrznym. |
-| IsActive | bool | Informacja, czy apteka jest aktywna i może przyjmować zamówienia. |
+| Pole               | Typ            | Opis                                 |
+| ------------------ | -------------- | ------------------------------------ |
+| Id                 | Guid           | Identyfikator dostawy.               |
+| OrderId            | Guid           | Identyfikator zamówienia.            |
+| ExternalDeliveryId | string?        | Identyfikator dostawy u przewoźnika. |
+| Status             | DeliveryStatus | Status dostawy.                      |
+| CourierReference   | string?        | Identyfikator kuriera.               |
+| TrackingUrl        | string?        | Link do śledzenia przesyłki.         |
+| CreatedAt          | DateTime       | Data utworzenia.                     |
+| UpdatedAt          | DateTime       | Data ostatniej aktualizacji.         |
+
+Relacja jeden-do-wielu z `Order` umożliwia obsługę ponownych prób zamówienia kuriera lub utworzenia kolejnego zlecenia dostawy.
+
+Bieżąca lokalizacja kuriera nie musi być przechowywana w SQL Server. Zgodnie z przyjętą architekturą może być przechowywana w Redis.
+
+### 5.8. CustomerDetails
+
+Encja `CustomerDetails` przechowuje snapshot danych osoby składającej zamówienie.
+
+| Pole        | Typ    | Opis                             |
+| ----------- | ------ | -------------------------------- |
+| Id          | Guid   | Identyfikator danych kupującego. |
+| OrderId     | Guid   | Identyfikator zamówienia.        |
+| FirstName   | string | Imię kupującego.                 |
+| LastName    | string | Nazwisko kupującego.             |
+| Email       | string | Adres e-mail.                    |
+| PhoneNumber | string | Numer telefonu.                  |
+
+Dane są zapisywane w ramach zamówienia, niezależnie od tego, czy klient posiada konto w systemie.
+
+### 5.9. DeliveryDetails
+
+Encja `DeliveryDetails` przechowuje snapshot danych odbiorcy oraz adres dostawy.
+
+| Pole                 | Typ     | Opis                          |
+| -------------------- | ------- | ----------------------------- |
+| Id                   | Guid    | Identyfikator danych dostawy. |
+| OrderId              | Guid    | Identyfikator zamówienia.     |
+| RecipientFirstName   | string  | Imię odbiorcy.                |
+| RecipientLastName    | string  | Nazwisko odbiorcy.            |
+| PhoneNumber          | string  | Numer telefonu odbiorcy.      |
+| Street               | string  | Ulica.                        |
+| BuildingNumber       | string  | Numer budynku.                |
+| ApartmentNumber      | string? | Numer lokalu.                 |
+| PostalCode           | string  | Kod pocztowy.                 |
+| City                 | string  | Miejscowość.                  |
+| CountryCode          | string  | Kod kraju.                    |
+| DeliveryInstructions | string? | Dodatkowe instrukcje dostawy. |
+
+Kupujący i odbiorca mogą być różnymi osobami. Z tego względu dane odbiorcy nie powinny być automatycznie utożsamiane z danymi kupującego.
+
+### 5.10. InvoiceDetails
+
+Encja `InvoiceDetails` przechowuje opcjonalne dane wymagane do wystawienia faktury.
+
+| Pole                    | Typ     | Opis                            |
+| ----------------------- | ------- | ------------------------------- |
+| Id                      | Guid    | Identyfikator danych faktury.   |
+| OrderId                 | Guid    | Identyfikator zamówienia.       |
+| CompanyName             | string? | Nazwa firmy.                    |
+| TaxIdentificationNumber | string? | Numer identyfikacji podatkowej. |
+| Street                  | string  | Ulica.                          |
+| BuildingNumber          | string  | Numer budynku.                  |
+| ApartmentNumber         | string? | Numer lokalu.                   |
+| PostalCode              | string  | Kod pocztowy.                   |
+| City                    | string  | Miejscowość.                    |
+| CountryCode             | string  | Kod kraju.                      |
+
+Dane faktury są opcjonalne i stanowią snapshot danych podanych podczas składania zamówienia.
+
+### 5.11. OrderStatusHistory
+
+Encja `OrderStatusHistory` przechowuje historię zmian statusu zamówienia.
+
+| Pole           | Typ          | Opis                               |
+| -------------- | ------------ | ---------------------------------- |
+| Id             | Guid         | Identyfikator wpisu historii.      |
+| OrderId        | Guid         | Identyfikator zamówienia.          |
+| PreviousStatus | OrderStatus? | Poprzedni status.                  |
+| NewStatus      | OrderStatus  | Nowy status.                       |
+| ChangedAt      | DateTime     | Data zmiany statusu.               |
+| Reason         | string?      | Przyczyna zmiany.                  |
+| CorrelationId  | Guid?        | Identyfikator korelacyjny procesu. |
+
+Historia pozwala odtworzyć przebieg realizacji zamówienia, analizować błędy oraz diagnozować sytuacje, w których status zamówienia zmienił się niezgodnie z oczekiwanym przebiegiem procesu.
+
+Wpisy powinny być tworzone razem ze zmianą statusu zamówienia w ramach jednej transakcji bazodanowej.
+
+### 5.12. OutboxMessage
+
+Encja `OutboxMessage` wspiera wzorzec Transactional Outbox.
+
+| Pole          | Typ                 | Opis                                                          |
+| ------------- | ------------------- | ------------------------------------------------------------- |
+| Id            | Guid                | Identyfikator wiadomości.                                     |
+| AggregateId   | Guid                | Identyfikator obiektu biznesowego, którego dotyczy zdarzenie. |
+| EventType     | string              | Typ zdarzenia.                                                |
+| Payload       | string              | Dane zdarzenia.                                               |
+| Status        | OutboxMessageStatus | Status przetwarzania wiadomości.                              |
+| CreatedAt     | DateTime            | Data utworzenia.                                              |
+| ProcessedAt   | DateTime?           | Data zakończenia przetwarzania.                               |
+| NextAttemptAt | DateTime?           | Termin kolejnej próby.                                        |
+| RetryCount    | int                 | Liczba prób przetwarzania.                                    |
+| LastError     | string?             | Informacja o ostatnim błędzie.                                |
+| CorrelationId | Guid?               | Identyfikator korelacyjny.                                    |
+
+Rekord `OutboxMessage` jest zapisywany w tej samej transakcji co zmiana danych biznesowych. Następnie Background Worker pobiera nieprzetworzone wiadomości i wykonuje przypisane do nich operacje.
+
+Wiadomości mogą być przetwarzane więcej niż jeden raz. Odbiorcy muszą zatem zapewniać idempotencję.
+
+### 5.13. WebhookInbox
+
+Encja `WebhookInbox` przechowuje powiadomienia otrzymane z zewnętrznych systemów, takich jak Pharmacy API, Payment Provider API i Courier API.
+
+| Pole            | Typ                     | Opis                                           |
+| --------------- | ----------------------- | ---------------------------------------------- |
+| Id              | Guid                    | Lokalny identyfikator zdarzenia.               |
+| Provider        | string                  | Źródło zdarzenia.                              |
+| ExternalEventId | string                  | Identyfikator zdarzenia nadany przez dostawcę. |
+| EventType       | string                  | Typ zdarzenia.                                 |
+| Payload         | string                  | Oryginalna treść powiadomienia.                |
+| Status          | WebhookProcessingStatus | Status przetwarzania.                          |
+| ReceivedAt      | DateTime                | Data otrzymania powiadomienia.                 |
+| ProcessedAt     | DateTime?               | Data zakończenia przetwarzania.                |
+| RetryCount      | int                     | Liczba prób przetwarzania.                     |
+| LastError       | string?                 | Informacja o ostatnim błędzie.                 |
+
+Kombinacja `Provider` i `ExternalEventId` powinna posiadać ograniczenie unikalności.
+
+Pozwala to rozpoznać powtórne dostarczenie tego samego webhooka i uniknąć wielokrotnego wykonania operacji biznesowej.
+
+Webhook powinien zostać zweryfikowany pod względem autentyczności przed zaakceptowaniem go do przetwarzania.
+
+### 5.14. Pharmacy
 
 Encja `Pharmacy` pełni rolę lokalnego odwzorowania apteki wykorzystywanego przez system. Nie przechowuje danych magazynowych ani informacji o produktach.
 
-Pole `Provider` służy do wyboru odpowiedniej implementacji interfejsu `IPharmacyClient`, odpowiedzialnego za komunikację z API danej apteki. Dzięki temu logika biznesowa pozostaje niezależna od szczegółów poszczególnych integracji.
+| Pole       | Typ              | Opis                                                              |
+| ---------- | ---------------- | ----------------------------------------------------------------- |
+| Id         | Guid             | Identyfikator apteki.                                             |
+| Name       | string           | Nazwa apteki.                                                     |
+| Provider   | PharmacyProvider | Typ lub dostawca integracji wykorzystywany przez aptekę.          |
+| ExternalId | string           | Identyfikator apteki w systemie zewnętrznym.                      |
+| IsActive   | bool             | Informacja, czy apteka jest aktywna i może przyjmować zamówienia. |
+
+Pole `Provider` służy do wyboru odpowiedniej implementacji interfejsu `IPharmacyClient`, odpowiedzialnego za komunikację z API danej apteki.
+
+Dzięki temu logika biznesowa pozostaje niezależna od szczegółów poszczególnych integracji.
 
 Przykładowo:
 
@@ -411,7 +723,216 @@ Przykładowo:
 - `ProviderB` → `ProviderBPharmacyClient`
 - `ProviderC` → `ProviderCPharmacyClient`
 
----
+## 5.15. Uwagi dotyczące modelu
+
+Przedstawiony model zakłada następujące zasady:
+
+1. Jedno zamówienie jest przypisane do jednej apteki.
+2. Dane produktów, cen, kupującego, odbiorcy i faktury są zapisywane jako snapshot.
+3. `Reservation` jest lokalnym odwzorowaniem rezerwacji, a nie źródłem prawdy o dostępności.
+4. `ReservationItem` umożliwia odwzorowanie rezerwacji częściowych i obsługę kompensacji.
+5. Jedno zamówienie może posiadać wiele prób płatności i dostawy.
+6. `WebhookInbox` i `OutboxMessage` realizują odrębne zadania: pierwszy obsługuje zdarzenia przychodzące, drugi zdarzenia wychodzące.
+7. `OrderStatusHistory` zapewnia audyt zmian statusu zamówienia.
+8. Dane tymczasowe, takie jak koszyk i bieżąca lokalizacja kuriera, mogą być przechowywane w Redis, jeżeli nie wymagają trwałego przechowywania w SQL Server.
+
+W przyszłości, w przypadku obsługi jednego zamówienia realizowanego przez wiele aptek, model będzie wymagał wprowadzenia encji pośredniej, np. `OrderFulfillment`, reprezentującej część zamówienia realizowaną przez konkretną aptekę.
+
+# **6. Diagram ERD – model danych**
+
+Poniższy diagram odpowiada nowej strukturze. Umieściłem na nim wszystkie najważniejsze encje, ale pominąłem pola mniej istotne dla czytelności.
+
+Kod jest gotowy do wklejenia do Markdown:
+
+```mermaid
+erDiagram
+    Pharmacy ||--o{ Order : otrzymuje
+
+    Cart ||--|{ CartItem : zawiera
+
+    Order ||--|{ OrderItem : zawiera
+    Order ||--o{ Reservation : ma
+    Order ||--o{ Payment : ma
+    Order ||--o{ Delivery : ma
+
+    Reservation ||--|{ ReservationItem : zawiera
+    OrderItem ||--o{ ReservationItem : zarezerwowane_jako
+
+    Order ||--|| CustomerDetails : ma
+    Order ||--|| DeliveryDetails : ma
+    Order ||--o| InvoiceDetails : ma
+
+    Order ||--o{ OrderStatusHistory : zapisuje  
+
+    Pharmacy {
+        Guid Id PK
+        string Name
+        string Provider
+        string ExternalId
+        bool IsActive
+    }
+
+    Cart {
+        Guid Id PK
+        Guid CustomerId
+        string GuestSessionId
+        Guid PharmacyId
+        datetime CreatedAt
+        datetime ExpiresAt
+    }
+
+    CartItem {
+        Guid Id PK
+        Guid CartId FK
+        string ProductId
+        string ProductName
+        decimal UnitPrice
+        int Quantity
+    }
+
+    Order {
+        Guid Id PK
+        Guid PharmacyId FK
+        Guid CustomerId
+        string GuestSessionId
+        string Status
+        decimal TotalAmount
+        string Currency
+        string IdempotencyKey
+        int Version
+        datetime CreatedAt
+    }
+
+    OrderItem {
+        Guid Id PK
+        Guid OrderId FK
+        string ProductId
+        string ProductName
+        decimal UnitPrice
+        int Quantity
+        decimal TotalPrice
+    }
+
+    Reservation {
+        Guid Id PK
+        Guid OrderId FK
+        string ExternalReservationId
+        string IdempotencyKey
+        string Status
+        datetime ExpiresAt
+    }
+
+    ReservationItem {
+        Guid Id PK
+        Guid ReservationId FK
+        Guid OrderItemId FK
+        string ExternalReservationItemId
+        int Quantity
+        string Status
+    }
+
+    Payment {
+        Guid Id PK
+        Guid OrderId FK
+        string ExternalPaymentId
+        string IdempotencyKey
+        string Status
+        decimal Amount
+        string Currency
+    }
+
+    Delivery {
+        Guid Id PK
+        Guid OrderId FK
+        string ExternalDeliveryId
+        string Status
+        string CourierReference
+        string TrackingUrl
+    }
+
+    CustomerDetails {
+        Guid Id PK
+        Guid OrderId FK
+        string FirstName
+        string LastName
+        string Email
+        string PhoneNumber
+    }
+
+    DeliveryDetails {
+        Guid Id PK
+        Guid OrderId FK
+        string RecipientFirstName
+        string RecipientLastName
+        string PhoneNumber
+        string Street
+        string BuildingNumber
+        string PostalCode
+        string City
+        string CountryCode
+    }
+
+    InvoiceDetails {
+        Guid Id PK
+        Guid OrderId FK
+        string CompanyName
+        string TaxIdentificationNumber
+        string Street
+        string PostalCode
+        string City
+        string CountryCode
+    }
+
+    OrderStatusHistory {
+        Guid Id PK
+        Guid OrderId FK
+        string PreviousStatus
+        string NewStatus
+        datetime ChangedAt
+        string Reason
+        Guid CorrelationId
+    }
+
+    OutboxMessage {
+        Guid Id PK
+        Guid AggregateId
+        string EventType
+        string Payload
+        string Status
+        datetime CreatedAt
+        datetime NextAttemptAt
+        int RetryCount
+    }
+
+    WebhookInbox {
+        Guid Id PK
+        string Provider
+        string ExternalEventId
+        string EventType
+        string Payload
+        string Status
+        datetime ReceivedAt
+        datetime ProcessedAt
+        int RetryCount
+    }
+```
+
+## **Kilka uwag do diagramu**
+
+**1. OutboxMessage i WebhookInbox nie mają bezpośredniej relacji z Order.**
+`OutboxMessage` wykorzystuje `AggregateId`, który może wskazywać różne obiekty biznesowe. `WebhookInbox` przechowuje zdarzenia zewnętrzne i nie zawsze można przypisać je do zamówienia już w momencie otrzymania.
+
+**2. ReservationItem jest istotny.**
+Pozwala odwzorować zarówno jedną atomową rezerwację całego koszyka, jak i kilka rezerwacji częściowych. To bezpośrednio wspiera scenariusz Sagi.
+
+**3. Dane adresowe są snapshotami.**
+Zmiana adresu klienta nie może wpływać na wcześniej złożone zamówienia.
+
+**4. Cart nie jest powiązany bezpośrednio z Order.**
+Koszyk jest strukturą tymczasową, a zamówienie otrzymuje własny zestaw pozycji i snapshot danych. Nie ma potrzeby utrzymywania zależności od koszyka po złożeniu zamówienia.
+
+**5. CustomerId nie wskazuje na encję Customer.**
+W tym projekcie nie definiujemy zarządzania kontami klientów. Identyfikator może pochodzić z zewnętrznego mechanizmu uwierzytelniania.
 
 ## 6. Integracje zewnętrzne
 
@@ -457,20 +978,16 @@ Odpowiada za:
 ### 7.1. Idempotency
 
 Integracje zewnętrzne mogą ponawiać żądania lub wysyłać wielokrotnie te same powiadomienia.
-
 Operacje takie jak tworzenie rezerwacji, inicjowanie płatności i przetwarzanie webhooków powinny być idempotentne.
-
 Dla webhooków warto przechowywać identyfikator zdarzenia operatora i wymusić jego unikalność w bazie danych.
 
 ### 7.2. Transactional Outbox
 
-W przypadku operacji wymagających aktualizacji bazy danych i publikacji zdarzenia do RabbitMQ istnieje ryzyko, że zapis w bazie zakończy się powodzeniem, ale publikacja wiadomości nie powiedzie się.
-
-Wzorzec Transactional Outbox rozwiązuje ten problem.
-
-W jednej transakcji SQL zapisywana jest zmiana biznesowa i rekord `OutboxMessage`. Osobny Background Worker publikuje oczekujące wiadomości do RabbitMQ i oznacza je jako przetworzone.
-
-Konsument zdarzenia również powinien być odporny na jego wielokrotne dostarczenie.
+W przypadku operacji wymagających jednoczesnej aktualizacji danych biznesowych i publikacji zdarzeń istnieje ryzyko, że zapis do bazy danych zakończy się powodzeniem, natomiast publikacja zdarzenia nie zostanie wykonana.
+Wzorzec Transactional Outbox eliminuje ten problem.
+W jednej transakcji SQL zapisywana jest zarówno zmiana biznesowa, jak i rekord OutboxMessage. Następnie osobny Background Worker odczytuje nieprzetworzone wpisy Outbox i publikuje odpowiadające im zdarzenia, oznaczając je jako przetworzone po pomyślnym wykonaniu operacji.
+Takie podejście pozwala zagwarantować, że żadne zdarzenie wynikające z zatwierdzonej transakcji biznesowej nie zostanie utracone.
+Odbiorcy zdarzeń powinni być odporni na ich wielokrotne dostarczenie i przetwarzanie.
 
 ### 7.3. Saga i kompensacja
 
@@ -492,9 +1009,7 @@ Przykłady:
 ### 7.4. Wygaśnięcie rezerwacji
 
 Rezerwacje powinny mieć ograniczony czas ważności.
-
 Background Worker okresowo sprawdza zamówienia, których rezerwacje wygasły. W przypadku nieopłaconych zamówień system powinien zwolnić rezerwację przez Pharmacy API i zaktualizować lokalny status.
-
 Operacja musi być idempotentna. System nie może zakładać, że lokalny status automatycznie odzwierciedla aktualny stan po stronie apteki.
 
 ### 7.5. Retry i Circuit Breaker
@@ -505,8 +1020,8 @@ Dla integracji zewnętrznych należy zastosować:
 - ponawianie przejściowych błędów z exponential backoff;
 - Circuit Breaker;
 - ograniczenie liczby prób;
-- Dead Letter Queue dla wiadomości, których nie udało się przetworzyć.
-
+- oznaczanie trwale nieprzetwarzalnych operacji jako błędnych oraz generowanie alertów wymagających interwencji operatora.
+- 
 Nie należy ponawiać wszystkich błędów bezwarunkowo. Błędy walidacji lub odrzucenia biznesowe zwykle wymagają innej obsługi niż błędy sieciowe.
 
 ---
@@ -584,8 +1099,9 @@ Należy monitorować m.in.:
 - liczbę nieudanych płatności;
 - czas od opłacenia zamówienia do przygotowania go przez aptekę;
 - liczbę nieudanych zleceń kurierskich;
-- liczbę wiadomości oczekujących w RabbitMQ;
-- liczbę wiadomości w Dead Letter Queue;
+- liczbę nieprzetworzonych wpisów Outbox;
+- liczbę nieudanych prób przetworzenia wpisów Outbox;
+- czas oczekiwania wpisów Outbox na przetworzenie;
 - błędy przetwarzania webhooków.
 
 Wszystkie logi i zdarzenia powinny zawierać identyfikatory korelacyjne, np. `OrderId`, aby umożliwić prześledzenie całego procesu.
@@ -701,5 +1217,5 @@ TODO
 W kolejnych etapach system można rozbudować o:
 
 - obsługę wielu aptek w jednym zamówieniu;
-- obsługę recept elektronicznych (bez opcji dostawy do domu);
+- obsługę recept elektronicznych (z uwagi na ustawodawstwo bez opcji dostawy do domu);
 - obsługę zwrotów i reklamacji;
