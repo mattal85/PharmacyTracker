@@ -78,7 +78,8 @@ public sealed record PlaceOrderResponse(
     string? PaymentUrl,
     string TrackingToken,
     string? CancellationReason,
-    bool PaymentFailed)
+    bool PaymentFailed,
+    bool ReservationExpired)
 {
     internal static PlaceOrderResponse From(PlaceOrderResult result) => new(
         result.OrderId,
@@ -88,7 +89,8 @@ public sealed record PlaceOrderResponse(
         result.PaymentUrl,
         result.TrackingToken,
         result.CancellationReason,
-        result.PaymentFailed);
+        result.PaymentFailed,
+        result.ReservationExpired);
 }
 
 public sealed record PlaceOrderRequest
@@ -96,7 +98,7 @@ public sealed record PlaceOrderRequest
     [Required]
     public Guid? PharmacyId { get; init; }
 
-    [Required, MinLength(1), MaxLength(50)]
+    [Required, MinLength(1), MaxLength(50), NoNullElements]
     public List<PlaceOrderItemRequest>? Items { get; init; }
 
     [Required]
@@ -130,6 +132,13 @@ public sealed record PlaceOrderRequest
             },
             Invoice = Invoice?.ToInvoiceDetails(),
         });
+}
+
+/// <summary>Rejects <c>[null]</c> in a JSON array; per-element validation skips null entries.</summary>
+public sealed class NoNullElementsAttribute() : ValidationAttribute("The {0} field must not contain null elements.")
+{
+    public override bool IsValid(object? value) =>
+        value is not IEnumerable<object?> items || items.All(item => item is not null);
 }
 
 public sealed record PlaceOrderItemRequest

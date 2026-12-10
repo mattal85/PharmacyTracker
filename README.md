@@ -53,7 +53,7 @@ dotnet run --project src/Hosts/PharmacyReservation.Api
 dotnet run --project src/Hosts/PharmacyReservation.Worker     # w drugim terminalu
 ```
 
-API przy starcie czeka na SQL Server do 60 s (`Database:StartupTimeout`), więc można je uruchomić zaraz po `docker compose up -d sqlserver`; jeżeli baza nie odpowie, kończy się komunikatem z podpowiedzią. W środowisku Development API tworzy przy starcie migracje i dane demonstracyjne (apteka `0f8fad5b-d9cb-469f-a165-70867728950e`). Worker nie migruje bazy — czeka, aż migracje zostaną zastosowane. Bez działającego Workera zamówienie zatrzymuje się na `PendingPayment` mimo wysłanego webhooka, bo webhooki i Outbox przetwarza Worker.
+API przy starcie czeka na SQL Server do 60 s (`Database:StartupTimeout`), więc można je uruchomić zaraz po `docker compose up -d sqlserver`; jeżeli baza nie odpowie, kończy się komunikatem z podpowiedzią. W środowisku Development API stosuje przy starcie migracje i tworzy dane demonstracyjne (apteka `0f8fad5b-d9cb-469f-a165-70867728950e`). Worker nie migruje bazy — czeka, aż migracje zostaną zastosowane. Bez działającego Workera zamówienie zatrzymuje się na `PendingPayment` mimo wysłanego webhooka, bo webhooki i Outbox przetwarza Worker.
 
 Dokumentacja API (Scalar, tylko Development): `/scalar`; dokument OpenAPI: `/openapi/v1.json`.
 

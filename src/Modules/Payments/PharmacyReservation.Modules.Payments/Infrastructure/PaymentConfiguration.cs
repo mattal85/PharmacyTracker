@@ -21,6 +21,9 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(p => p.Currency).HasMaxLength(3);
         builder.Property(p => p.FailureReason).HasMaxLength(500);
 
+        // Two workers handling different events of one payment must not overwrite each other.
+        builder.Property<byte[]>("RowVersion").IsRowVersion();
+
         // At most one pending payment per order, even when the same request is retried concurrently.
         builder.HasIndex(p => p.OrderId, "UX_Payments_OnePendingPaymentPerOrder")
             .IsUnique()

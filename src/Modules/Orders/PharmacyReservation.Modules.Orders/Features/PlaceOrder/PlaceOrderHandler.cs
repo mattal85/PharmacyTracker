@@ -62,11 +62,17 @@ internal sealed class PlaceOrderHandler(
         }
 
         PaymentInitiationResult? payment = null;
+        var reservationExpired = false;
         if (order.Status == OrderStatus.PendingPayment)
         {
-            // A retry only finishes the interrupted request; a new attempt after a failed payment
-            // is a separate, explicit call (POST /orders/{id}/payments, DesignDoc 4.4).
-            payment = await payments.ResumeAsync(order.Id, order.TotalAmount, order.Currency, cancellationToken);
+            // No payment may start for goods that are no longer held (DesignDoc 4.4).
+            reservationExpired = !await reservations.IsActiveAsync(order.Id, cancellationToken);
+            if (!reservationExpired)
+            {
+                // A retry only finishes the interrupted request; a new attempt after a failed payment
+                // is a separate, explicit call (POST /orders/{id}/payments).
+                payment = await payments.ResumeAsync(order.Id, order.TotalAmount, order.Currency, cancellationToken);
+            }
         }
 
         return new PlaceOrderResult(
@@ -78,7 +84,8 @@ internal sealed class PlaceOrderHandler(
             trackingTokens.Generate(order.Id, order.IdempotencyKey),
             order.CancellationReason,
             isNew,
-            payment?.Outcome == PaymentInitiationOutcome.PreviousAttemptFailed);
+            payment?.Outcome == PaymentInitiationOutcome.PreviousAttemptFailed,
+            reservationExpired);
     }
 
     private async Task<Result<(Order Order, bool IsNew)>> CreateOrderAsync(

@@ -23,7 +23,10 @@ public abstract class ProcessableMessage
     public DateTime? ProcessedAt { get; private set; }
     public DateTime? NextAttemptAt { get; private set; }
 
-    /// <summary>Set by the claiming SQL query, so that concurrent workers skip the entry.</summary>
+    /// <summary>
+    /// Lease set by the claiming SQL query, so that concurrent workers skip the entry. It is also the concurrency
+    /// token: a worker whose lease expired and was taken over cannot save its result.
+    /// </summary>
     public DateTime? LockedUntil { get; private set; }
 
     public int RetryCount { get; private set; }
@@ -51,9 +54,10 @@ public abstract class ProcessableMessage
             return;
         }
 
-        var backoff = TimeSpan.FromSeconds(Math.Pow(2, RetryCount));
+        // Capped before building the TimeSpan: 2^40 seconds would already overflow it.
+        var backoffSeconds = Math.Min(Math.Pow(2, RetryCount), MaxBackoff.TotalSeconds);
         Status = ProcessingStatus.Pending;
-        NextAttemptAt = now + (backoff < MaxBackoff ? backoff : MaxBackoff);
+        NextAttemptAt = now + TimeSpan.FromSeconds(backoffSeconds);
     }
 
     /// <summary>Records a non-retryable failure, e.g. a webhook that fails business validation.</summary>

@@ -42,4 +42,5 @@ public sealed record PlaceOrderResult(
     string TrackingToken,
     string? CancellationReason,
     bool IsNew,
-    bool PaymentFailed = false);
+    bool PaymentFailed = false,
+    bool ReservationExpired = false);

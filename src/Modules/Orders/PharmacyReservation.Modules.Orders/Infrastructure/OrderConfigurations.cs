@@ -15,7 +15,8 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(o => o.Id).ValueGeneratedNever();
         builder.Property(o => o.Status).HasConversion<string>().HasMaxLength(30);
         builder.Property(o => o.Currency).HasMaxLength(3);
-        builder.Property(o => o.IdempotencyKey).HasMaxLength(100);
+        // Binary collation: keys that differ only in letter case are different keys.
+        builder.Property(o => o.IdempotencyKey).HasMaxLength(100).UseCollation("Latin1_General_100_BIN2");
         builder.HasIndex(o => o.IdempotencyKey).IsUnique();
         builder.Property(o => o.RequestHash).HasMaxLength(64);
         builder.Property(o => o.TrackingTokenHash).HasMaxLength(64);

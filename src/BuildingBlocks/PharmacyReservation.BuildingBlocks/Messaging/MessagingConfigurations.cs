@@ -18,6 +18,7 @@ internal static class MessagingSchema
         builder.Property(m => m.Payload).HasColumnType("nvarchar(max)");
         builder.Property(m => m.Status).HasConversion<string>().HasMaxLength(20);
         builder.Property(m => m.LastError).HasMaxLength(2000);
+        builder.Property(m => m.LockedUntil).IsConcurrencyToken();
         builder.HasIndex(m => new { m.Status, m.NextAttemptAt });
     }
 }
@@ -39,7 +40,8 @@ internal sealed class WebhookInboxMessageConfiguration : IEntityTypeConfiguratio
         builder.ToTable(MessagingSchema.InboxTable, MessagingSchema.Name);
         MessagingSchema.ConfigureProcessingState(builder);
         builder.Property(m => m.Source).HasMaxLength(50);
-        builder.Property(m => m.ExternalEventId).HasMaxLength(200);
+        // Binary collation: event ids that differ only in letter case are different events.
+        builder.Property(m => m.ExternalEventId).HasMaxLength(200).UseCollation("Latin1_General_100_BIN2");
 
         // Composite unique key: the same event delivered twice is stored once (DesignDoc 5.11.2).
         builder.HasIndex(m => new { m.Source, m.ExternalEventId }).IsUnique();

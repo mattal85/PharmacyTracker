@@ -43,6 +43,7 @@ namespace PharmacyReservation.Persistence.Migrations
                         .HasColumnType("nvarchar(2000)");
 
                     b.Property<DateTime?>("LockedUntil")
+                        .IsConcurrencyToken()
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("NextAttemptAt")
@@ -87,13 +88,15 @@ namespace PharmacyReservation.Persistence.Migrations
                     b.Property<string>("ExternalEventId")
                         .IsRequired()
                         .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<string>("LastError")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
 
                     b.Property<DateTime?>("LockedUntil")
+                        .IsConcurrencyToken()
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("NextAttemptAt")
@@ -159,7 +162,8 @@ namespace PharmacyReservation.Persistence.Migrations
                     b.Property<string>("IdempotencyKey")
                         .IsRequired()
                         .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<decimal>("ItemsAmount")
                         .HasPrecision(18, 2)
@@ -313,6 +317,11 @@ namespace PharmacyReservation.Persistence.Migrations
 
                     b.Property<Guid?>("ParentPaymentId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<string>("Status")
                         .IsRequired()

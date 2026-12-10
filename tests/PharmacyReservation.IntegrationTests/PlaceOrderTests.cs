@@ -70,8 +70,9 @@ public sealed class PlaceOrderTests(ApiFactory factory)
         var responses = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => factory.PlaceOrderAsync(_client, key)));
 
         Assert.All(responses, r => Assert.True(r.IsSuccessStatusCode, r.StatusCode.ToString()));
-        var orderIds = await Task.WhenAll(responses.Select(async r => (await ApiFactory.ReadAsync<PlaceOrderResponse>(r)).OrderId));
-        Assert.Single(orderIds.Distinct());
+        var orders = await Task.WhenAll(responses.Select(r => ApiFactory.ReadAsync<PlaceOrderResponse>(r)));
+        Assert.Single(orders.Select(o => o.OrderId).Distinct());
+        Assert.All(orders, o => Assert.False(o.PaymentFailed));
         Assert.Equal(1, await factory.QueryAsync(db => db.Orders.CountAsync(o => o.IdempotencyKey == key)));
     }
 

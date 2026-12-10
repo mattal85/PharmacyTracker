@@ -8,7 +8,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Pharmacy_Dev_Passw0rd!"
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"   # loopback only: dev password and /dev endpoints must not be reachable from the network
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
       interval: 10s
@@ -25,7 +25,7 @@ services:
       <<: *database
       ASPNETCORE_ENVIRONMENT: Development
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       sqlserver:
         condition: service_healthy

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PharmacyReservation.BuildingBlocks.Messaging;
 using PharmacyReservation.Modules.Orders.Contracts;
+using PharmacyReservation.Modules.Payments.Domain;
 using PharmacyReservation.Modules.Payments.Infrastructure;
 using PharmacyReservation.Modules.Payments.Integration;
 using PharmacyReservation.SharedKernel.Cqrs;
@@ -50,6 +51,16 @@ internal sealed class ProcessPaymentWebhookHandler(
 
         if (payment.IsFinal)
         {
+            // The provider says it took the money for an attempt we closed as failed. Not safe to resolve
+            // automatically (the customer may already be paying again), and it must not disappear.
+            if (payload.EventType == PaymentWebhookEventTypes.Succeeded && payment.Status != PaymentStatus.Succeeded)
+            {
+                return Error.Conflict(
+                    "Payment.SucceededAfterFailure",
+                    $"Provider reports success for payment {payment.Id} of order {payment.OrderId}, which is {payment.Status}.");
+            }
+
+            // A repeated or out-of-order event that changes nothing.
             logger.LogInformation("Payment {PaymentId} is already {Status}, webhook ignored", payment.Id, payment.Status);
         }
         else

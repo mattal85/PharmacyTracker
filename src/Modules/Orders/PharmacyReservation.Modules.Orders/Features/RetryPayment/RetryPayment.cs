@@ -6,6 +6,7 @@ using PharmacyReservation.Modules.Orders.Domain;
 using PharmacyReservation.Modules.Orders.Features.GetOrder;
 using PharmacyReservation.Modules.Orders.Infrastructure;
 using PharmacyReservation.Modules.Payments.Contracts;
+using PharmacyReservation.Modules.Reservations.Contracts;
 using PharmacyReservation.SharedKernel.Cqrs;
 
 namespace PharmacyReservation.Modules.Orders.Features.RetryPayment;
@@ -19,8 +20,11 @@ public sealed record RetryPaymentResult(Guid OrderId, string PaymentUrl);
 /// is <see cref="OrderStatus.PendingPayment"/>. A pending payment is resumed instead of creating a second one,
 /// so repeating the request is safe (filtered unique index on Payment.OrderId).
 /// </summary>
-internal sealed class RetryPaymentHandler(DbContext dbContext, IPaymentService payments, TimeProvider timeProvider)
-    : ICommandHandler<RetryPaymentCommand, RetryPaymentResult>
+internal sealed class RetryPaymentHandler(
+    DbContext dbContext,
+    IPaymentService payments,
+    IReservationService reservations,
+    TimeProvider timeProvider) : ICommandHandler<RetryPaymentCommand, RetryPaymentResult>
 {
     public async Task<Result<RetryPaymentResult>> HandleAsync(RetryPaymentCommand command, CancellationToken cancellationToken)
     {
@@ -45,6 +49,11 @@ internal sealed class RetryPaymentHandler(DbContext dbContext, IPaymentService p
                 $"The order is {order.Status}; a payment can be retried only while it is {OrderStatus.PendingPayment}.");
         }
 
+        if (!await reservations.IsActiveAsync(command.OrderId, cancellationToken))
+        {
+            return Error.Conflict("Order.ReservationExpired", "The reservation has expired. Place a new order.");
+        }
+
         var payment = await payments.RetryAsync(command.OrderId, order.TotalAmount, order.Currency, cancellationToken);
 
         return payment.Outcome switch
@@ -52,6 +61,8 @@ internal sealed class RetryPaymentHandler(DbContext dbContext, IPaymentService p
             PaymentInitiationOutcome.Started => new RetryPaymentResult(command.OrderId, payment.PaymentUrl!),
             PaymentInitiationOutcome.ProviderUnavailable =>
                 Error.Unavailable("Payment.ProviderUnavailable", "The payment provider is temporarily unavailable. Please try again."),
+            PaymentInitiationOutcome.AlreadyPaid =>
+                Error.Conflict("Order.NotAwaitingPayment", "The order has already been paid."),
             _ => throw new UnreachableException($"RetryAsync returned {payment.Outcome}."),
         };
     }

@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -10,8 +11,13 @@ public sealed class MessagingOptions
     public const string SectionName = "Messaging";
 
     public TimeSpan PollingInterval { get; set; } = TimeSpan.FromSeconds(1);
-    public int BatchSize { get; set; } = 20;
-    public int MaxRetries { get; set; } = 5;
+
+    /// <summary>
+    /// Attempts for transient failures. With the 5-minute backoff cap, 50 attempts span about 3.5 hours,
+    /// so a provider outage does not strand paid orders (DesignDoc 4.3, 8.5).
+    /// </summary>
+    public int MaxRetries { get; set; } = 50;
+
     public TimeSpan LockDuration { get; set; } = TimeSpan.FromSeconds(30);
 }
 
@@ -52,7 +58,7 @@ internal abstract class MessageProcessor<TMessage>(
             {
                 try
                 {
-                    while (await ProcessBatchAsync(stoppingToken) > 0)
+                    while (await ProcessNextAsync(stoppingToken))
                     {
                     }
                 }
@@ -69,52 +75,61 @@ internal abstract class MessageProcessor<TMessage>(
         }
     }
 
-    private async Task<int> ProcessBatchAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Claims and processes one entry. Claiming one at a time keeps the lease fresh: an entry never waits
+    /// behind slow ones while its lock runs out and another worker takes it over.
+    /// </summary>
+    private async Task<bool> ProcessNextAsync(CancellationToken cancellationToken)
     {
+        var lease = Now + _options.LockDuration;
         List<Guid> claimedIds;
         await using (var scope = scopeFactory.CreateAsyncScope())
         {
             var dbContext = scope.ServiceProvider.GetRequiredService<DbContext>();
-            claimedIds = await ClaimAsync(dbContext, cancellationToken);
+            claimedIds = await ClaimAsync(dbContext, lease, cancellationToken);
         }
 
-        foreach (var id in claimedIds)
+        if (claimedIds.Count == 0)
         {
-            await ProcessAsync(id, cancellationToken);
+            return false;
         }
 
-        return claimedIds.Count;
+        await ProcessAsync(claimedIds[0], lease, cancellationToken);
+        return true;
     }
 
-    private Task<List<Guid>> ClaimAsync(DbContext dbContext, CancellationToken cancellationToken)
+    private Task<List<Guid>> ClaimAsync(DbContext dbContext, DateTime lease, CancellationToken cancellationToken)
     {
-        var now = Now;
         var sql = $"""
-            UPDATE TOP (@batchSize) {Table} WITH (UPDLOCK, READPAST, ROWLOCK)
+            UPDATE TOP (1) {Table} WITH (UPDLOCK, READPAST, ROWLOCK)
             SET Status = @processing, LockedUntil = @lockedUntil
             OUTPUT inserted.Id AS Value
             WHERE (Status = @pending AND (NextAttemptAt IS NULL OR NextAttemptAt <= @now))
                OR (Status = @processing AND LockedUntil < @now)
             """;
 
+        // datetime2 keeps the full precision, so the stored lease equals the one compared later.
         return dbContext.Database
             .SqlQueryRaw<Guid>(
                 sql,
-                new SqlParameter("@batchSize", _options.BatchSize),
                 new SqlParameter("@processing", nameof(ProcessingStatus.Processing)),
                 new SqlParameter("@pending", nameof(ProcessingStatus.Pending)),
-                new SqlParameter("@lockedUntil", now + _options.LockDuration),
-                new SqlParameter("@now", now))
+                new SqlParameter("@lockedUntil", SqlDbType.DateTime2) { Value = lease },
+                new SqlParameter("@now", SqlDbType.DateTime2) { Value = Now })
             .ToListAsync(cancellationToken);
     }
 
-    private async Task ProcessAsync(Guid messageId, CancellationToken cancellationToken)
+    private async Task ProcessAsync(Guid messageId, DateTime lease, CancellationToken cancellationToken)
     {
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var dbContext = scope.ServiceProvider.GetRequiredService<DbContext>();
             var message = await dbContext.Set<TMessage>().SingleAsync(m => m.Id == messageId, cancellationToken);
+            if (!Owns(message, lease))
+            {
+                return;
+            }
 
             var handlerKey = GetHandlerKey(message);
             var handler = scope.ServiceProvider.GetKeyedService<IMessageHandler>(handlerKey);
@@ -124,32 +139,69 @@ internal abstract class MessageProcessor<TMessage>(
 
             if (!result.IsSuccess)
             {
-                logger.LogWarning(
-                    "{MessageType} {MessageId} rejected: {ErrorCode} {ErrorMessage}",
+                logger.LogError(
+                    "{MessageType} {MessageId} rejected and needs operator attention: {ErrorCode} {ErrorMessage}",
                     typeof(TMessage).Name,
                     messageId,
                     result.Error.Code,
                     result.Error.Message);
 
-                await UpdateAsync(messageId, m => m.MarkFailedPermanently($"{result.Error.Code}: {result.Error.Message}"), cancellationToken);
+                await UpdateAsync(
+                    messageId,
+                    lease,
+                    m => m.MarkFailedPermanently($"{result.Error.Code}: {result.Error.Message}"),
+                    cancellationToken);
             }
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(exception, "{MessageType} {MessageId} failed, retry scheduled", typeof(TMessage).Name, messageId);
-            await UpdateAsync(messageId, m => m.RegisterFailedAttempt(exception.Message, Now, _options.MaxRetries), cancellationToken);
+            logger.LogWarning(exception, "{MessageType} {MessageId} failed", typeof(TMessage).Name, messageId);
+            await UpdateAsync(
+                messageId,
+                lease,
+                m =>
+                {
+                    m.RegisterFailedAttempt(exception.Message, Now, _options.MaxRetries);
+                    if (m.Status == ProcessingStatus.Failed)
+                    {
+                        logger.LogError(
+                            exception,
+                            "{MessageType} {MessageId} failed {Attempts} times and needs operator attention",
+                            typeof(TMessage).Name,
+                            messageId,
+                            m.RetryCount);
+                    }
+                },
+                cancellationToken);
         }
     }
 
     // A fresh scope discards any changes the failed handler may have staged.
-    private async Task UpdateAsync(Guid messageId, Action<TMessage> update, CancellationToken cancellationToken)
+    private async Task UpdateAsync(Guid messageId, DateTime lease, Action<TMessage> update, CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<DbContext>();
         var message = await dbContext.Set<TMessage>().SingleAsync(m => m.Id == messageId, cancellationToken);
+
+        // Another worker took the entry over (or already finished it): its result stands.
+        if (!Owns(message, lease))
+        {
+            return;
+        }
+
         update(message);
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.LogInformation("{MessageType} {MessageId} was taken over by another worker", typeof(TMessage).Name, messageId);
+        }
     }
+
+    private static bool Owns(TMessage message, DateTime lease) =>
+        message.Status == ProcessingStatus.Processing && message.LockedUntil == lease;
 
     private DateTime Now => timeProvider.GetUtcNow().UtcDateTime;
 }

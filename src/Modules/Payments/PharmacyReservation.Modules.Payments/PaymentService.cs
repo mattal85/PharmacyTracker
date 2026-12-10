@@ -30,11 +30,23 @@ internal sealed class PaymentService(
         bool newAttemptAllowed,
         CancellationToken cancellationToken)
     {
-        var payment = await FindPendingAsync(orderId, cancellationToken);
+        // One query, so the decision is made on a single consistent view: with two queries a concurrent
+        // request could insert its payment in between and look like an earlier failed attempt.
+        var attempts = await dbContext.Payments()
+            .Where(p => p.OrderId == orderId && p.Type == PaymentType.Payment)
+            .ToListAsync(cancellationToken);
+
+        // The webhook may have confirmed a payment after the caller read the order status.
+        if (attempts.Any(p => p.Status == PaymentStatus.Succeeded))
+        {
+            return new PaymentInitiationResult(PaymentInitiationOutcome.AlreadyPaid);
+        }
+
+        var payment = attempts.SingleOrDefault(p => p.Status == PaymentStatus.Pending);
         if (payment is null)
         {
             // A retried POST /orders must not charge the customer again on its own (DesignDoc 4.4).
-            if (!newAttemptAllowed && await HasAnyPaymentAsync(orderId, cancellationToken))
+            if (!newAttemptAllowed && attempts.Count > 0)
             {
                 return new PaymentInitiationResult(PaymentInitiationOutcome.PreviousAttemptFailed);
             }
@@ -54,7 +66,15 @@ internal sealed class PaymentService(
             if (payment.ExternalPaymentId is null)
             {
                 payment.AssignExternalId(result.ExternalPaymentId, Now);
-                await dbContext.SaveChangesAsync(cancellationToken);
+                try
+                {
+                    await dbContext.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    // A concurrent retry or the webhook saved the payment first; both carry the same provider id.
+                    dbContext.Entry(payment).State = EntityState.Detached;
+                }
             }
 
             return new PaymentInitiationResult(PaymentInitiationOutcome.Started, result.PaymentUrl);
@@ -70,9 +90,6 @@ internal sealed class PaymentService(
         dbContext.Payments()
             .Where(p => p.OrderId == orderId && p.Type == PaymentType.Payment && p.Status == PaymentStatus.Pending)
             .SingleOrDefaultAsync(cancellationToken);
-
-    private Task<bool> HasAnyPaymentAsync(Guid orderId, CancellationToken cancellationToken) =>
-        dbContext.Payments().AnyAsync(p => p.OrderId == orderId && p.Type == PaymentType.Payment, cancellationToken);
 
     private async Task<Payment> CreatePendingAsync(Guid orderId, decimal amount, string currency, CancellationToken cancellationToken)
     {

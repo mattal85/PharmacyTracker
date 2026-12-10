@@ -23,6 +23,17 @@ public sealed class OrderTests
     }
 
     [Fact]
+    public void Cancel_TruncatesAnOverLongReason()
+    {
+        var order = TestData.NewOrder();
+
+        order.Cancel(new string('x', 2000), TestData.Now);
+
+        Assert.Equal(Order.MaxReasonLength, order.CancellationReason!.Length);
+        Assert.Equal(Order.MaxReasonLength, order.StatusHistory[^1].Reason!.Length);
+    }
+
+    [Fact]
     public void Create_WithoutItems_Throws()
     {
         Assert.Throws<ArgumentException>(() => Order.Create(

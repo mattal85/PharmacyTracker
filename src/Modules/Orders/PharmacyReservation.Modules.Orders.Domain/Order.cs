@@ -32,6 +32,9 @@ public sealed class InvalidOrderStatusTransitionException(Guid orderId, OrderSta
 /// </summary>
 public sealed class Order
 {
+    /// <summary>Column size of <see cref="CancellationReason"/> and the history reason.</summary>
+    public const int MaxReasonLength = 500;
+
     private static readonly Dictionary<OrderStatus, OrderStatus[]> AllowedTransitions = new()
     {
         [OrderStatus.Reserving] = [OrderStatus.PendingPayment, OrderStatus.Canceled],
@@ -139,6 +142,12 @@ public sealed class Order
 
     public void Cancel(string reason, DateTime now)
     {
+        // The reason may come from a pharmacy; an over-long text must not make the save fail.
+        if (reason.Length > MaxReasonLength)
+        {
+            reason = reason[..MaxReasonLength];
+        }
+
         TransitionTo(OrderStatus.Canceled, now, reason);
         CancellationReason = reason;
     }

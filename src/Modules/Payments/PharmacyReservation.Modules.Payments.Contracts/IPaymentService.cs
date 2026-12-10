@@ -26,6 +26,9 @@ public enum PaymentInitiationOutcome
 
     /// <summary>Only failed attempts exist; a new one requires <c>POST /orders/{id}/payments</c>.</summary>
     PreviousAttemptFailed,
+
+    /// <summary>A payment of the order has already succeeded; no new one is created.</summary>
+    AlreadyPaid,
 }
 
 public sealed record PaymentInitiationResult(PaymentInitiationOutcome Outcome, string? PaymentUrl = null);

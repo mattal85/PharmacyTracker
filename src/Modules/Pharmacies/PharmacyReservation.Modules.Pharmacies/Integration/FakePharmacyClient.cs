@@ -26,6 +26,9 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
 
     public TimeSpan? SimulatedReservationLatency { get; set; }
 
+    /// <summary>Number of next <see cref="SubmitOrderAsync"/> calls that fail with a network error.</summary>
+    public int SimulatedSubmitFailures { get; set; }
+
     public int GetStock(string productId)
     {
         lock (_lock)
@@ -80,6 +83,12 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
     {
         lock (_lock)
         {
+            if (SimulatedSubmitFailures > 0)
+            {
+                SimulatedSubmitFailures--;
+                throw new HttpRequestException("Simulated pharmacy outage.");
+            }
+
             if (!_submittedOrders.TryGetValue(idempotencyKey, out var result))
             {
                 result = new SubmitOrderResult($"PHO-{Guid.NewGuid():N}"[..16]);

@@ -74,6 +74,20 @@ public sealed class ProcessableMessageTests
     }
 
     [Fact]
+    public void ManyFailedAttempts_KeepTheBackoffCappedAtFiveMinutes()
+    {
+        var message = NewMessage();
+
+        for (var attempt = 0; attempt < 49; attempt++)
+        {
+            message.RegisterFailedAttempt("timeout", Now, maxRetries: 50);
+        }
+
+        Assert.Equal(ProcessingStatus.Pending, message.Status);
+        Assert.Equal(Now.AddMinutes(5), message.NextAttemptAt);
+    }
+
+    [Fact]
     public void MarkProcessed_ClearsScheduling()
     {
         var message = NewMessage();
