@@ -4,7 +4,7 @@ System zamawiania produktów z apteki z dostawą kurierską — design doc oraz 
 
 - **Design doc:** [`docs/DesignDoc.md`](docs/DesignDoc.md)
 - **Pliki kodu i konfiguracji z opisem:** [`docs/SolutionFiles.md`](docs/SolutionFiles.md)
-- **Zakres, struktura projektów i uproszczenia kodu:** rozdział 13 design doca
+- **Zakres, struktura projektów i uproszczenia kodu:** [`docs/Implementation.md`](docs/Implementation.md)
 
 ## Wymagania
 

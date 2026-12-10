@@ -9,7 +9,8 @@
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/DesignDoc.md" />
-    <File Path="docs/ImplementationPlan.md" />
+    <File Path="docs/Implementation.md" />
+    <File Path="docs/SolutionFiles.md" />
   </Folder>
   <Folder Name="/src/" />
   <Folder Name="/src/BuildingBlocks/">

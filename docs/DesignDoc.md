@@ -11,9 +11,9 @@
 - **Dowolny przewoźnik:** integracja przez adapter `ICourierClient`, z obsługą przewoźników bez webhooków i bez lokalizacji (1.3, 4.7).
 - **Prywatność:** minimalizacja danych, dane osobowe w osobnej tabeli, kurier dostaje tylko dane potrzebne do doręczenia (rozdz. 9).
 - **Podział wywołań:** to, czego klient potrzebuje od razu (rezerwacja, `PaymentUrl`), jest synchroniczne i idempotentne; to, co wynika z zatwierdzonej zmiany stanu, idzie przez Outbox (3.6).
-- **Odpowiedzialność prawna:** sprzedawcą jest apteka, platforma pośredniczy (założenie 21).
+- **Odpowiedzialność prawna:** sprzedawcą jest apteka, platforma pośredniczy (założenie 20).
 - **Założenia** są zebrane w 1.3, a **ryzyka** w rozdziale 11.
-- **Przykładowy kod** (.NET 10, minimal API, CQRS) obejmuje złożenie zamówienia i płatność; zakres i uproszczenia opisuje rozdział 13.
+- **Przykładowy kod** (.NET 10, minimal API, CQRS) obejmuje złożenie zamówienia i płatność; zakres i uproszczenia opisuje osobny dokument [`Implementation.md`](Implementation.md).
 
 ## 1. Wprowadzenie
 
@@ -21,7 +21,7 @@
 
 Celem dokumentu jest przedstawienie propozycji architektury systemu umożliwiającego klientom zamawianie produktów z aptek, dokonywanie płatności online oraz śledzenie realizacji dostawy.
 
-Dokument opisuje główne komponenty systemu, przepływ biznesowy, model danych, integracje zewnętrzne oraz sposób obsługi błędów i sytuacji wyjątkowych.
+Dokument opisuje główne komponenty systemu, przepływ biznesowy, model danych, integracje zewnętrzne oraz sposób obsługi błędów i sytuacji wyjątkowych. Dołączony przykładowy kod i jego uproszczenia opisuje osobny dokument [`Implementation.md`](Implementation.md).
 
 ### 1.2. Zakres systemu
 
@@ -60,9 +60,8 @@ Na potrzeby projektu przyjmuję następujące założenia:
 17. Przewoźnik nie jest narzucony. Zakładam, że udostępnia API do zamawiania i anulowania kuriera oraz webhooki ze statusem i lokalizacją. Sposób postępowania z przewoźnikiem, który tego nie zapewnia, opisuje 4.7.
 18. Wydanie przesyłki odbiorcy jest potwierdzane kodem odbioru, jeżeli przewoźnik to obsługuje. W przeciwnym razie źródłem prawdy jest potwierdzenie doręczenia od przewoźnika.
 19. Ograniczenia prawne sprzedaży leków bez recepty (np. limity ilościowe wybranych substancji na transakcję) weryfikuje apteka podczas rezerwacji. Odrzucenie z tego powodu jest traktowane jak brak dostępności.
-20. Wartości liczbowe w wymaganiach niefunkcjonalnych (rozdz. 2.2) są szacunkami przyjętymi na potrzeby projektu.
-21. **Podział odpowiedzialności prawnej.** Sprzedawcą produktów jest apteka. To ona odpowiada za dopuszczalność sprzedaży wysyłkowej danego produktu, kompletowanie i pakowanie przesyłki, warunki przechowywania do chwili wydania kurierowi, dokumentację sprzedaży oraz wystawienie dokumentu sprzedaży (paragonu lub faktury, na podstawie przekazanych danych). Platforma pośredniczy: przyjmuje zamówienie i płatność, organizuje dostawę i udostępnia jej śledzenie. Przewoźnik odpowiada za warunki transportu uzgodnione z apteką (np. zakres temperatur). Szczegółowe obowiązki wynikające z prawa farmaceutycznego (m.in. warunki wysyłkowej sprzedaży produktów leczniczych, okresy przechowywania dokumentacji) wymagają weryfikacji prawnej przed wdrożeniem. Dokument ich nie przesądza i nie powołuje konkretnych przepisów.
-22. Rozliczenia finansowe pomiędzy platformą a apteką (prowizje, przekazywanie środków) są poza zakresem dokumentu.
+20. **Podział odpowiedzialności prawnej.** Sprzedawcą produktów jest apteka. To ona odpowiada za dopuszczalność sprzedaży wysyłkowej danego produktu, kompletowanie i pakowanie przesyłki, warunki przechowywania do chwili wydania kurierowi, dokumentację sprzedaży oraz wystawienie dokumentu sprzedaży (paragonu lub faktury, na podstawie przekazanych danych). Platforma pośredniczy: przyjmuje zamówienie i płatność, organizuje dostawę i udostępnia jej śledzenie. Przewoźnik odpowiada za warunki transportu uzgodnione z apteką (np. zakres temperatur). Szczegółowe obowiązki wynikające z prawa farmaceutycznego (m.in. warunki wysyłkowej sprzedaży produktów leczniczych, okresy przechowywania dokumentacji) wymagają weryfikacji prawnej przed wdrożeniem. Dokument ich nie przesądza i nie powołuje konkretnych przepisów.
+21. Rozliczenia finansowe pomiędzy platformą a apteką (prowizje, przekazywanie środków) są poza zakresem dokumentu.
 
 ---
 
@@ -200,11 +199,7 @@ Takie podejście pozwala zachować wyraźne granice odpowiedzialności oraz uła
 
 ### 3.3. Integracje zewnętrzne
 
-System komunikuje się z trzema zewnętrznymi usługami: Pharmacy API, Payment Provider API i Courier API (szczegóły w rozdziale 7).
-
-Każda integracja jest odizolowana za pomocą dedykowanego adaptera: `IPharmacyClient`, `IPaymentClient` i `ICourierClient`.
-
-Adaptery aptek są wewnętrzną częścią modułu Pharmacy. Pozostałe moduły korzystają z jego kontraktu (`IPharmacyGateway`), który wybiera adapter właściwy dla apteki (`Pharmacy.Provider`) i stosuje timeout wywołania.
+System komunikuje się z trzema zewnętrznymi usługami: Pharmacy API, Payment Provider API i Courier API, każdą przez dedykowany adapter. Adaptery i wymagane kontrakty opisuje rozdział 7.
 
 ### 3.4. Diagram architektury wysokiego poziomu
 
@@ -272,8 +267,8 @@ Główne endpointy udostępniane klientowi:
 | `GET /cart` | Zawartość koszyka. |
 | `PUT /cart/items/{productId}` | Dodanie produktu lub zmiana ilości. |
 | `DELETE /cart/items/{productId}` | Usunięcie produktu z koszyka. |
-| `POST /orders` | Złożenie zamówienia. Wymaga nagłówka `Idempotency-Key` (zapisywanego jako `Order.IdempotencyKey`, patrz 8.1). Zwraca `OrderId`, `PaymentUrl` i token śledzenia. Ponowienie z tym samym kluczem zwraca to samo zamówienie i wznawia przerwany krok, ale nigdy nie rozpoczyna nowej próby płatności. Ponowienie z tym samym kluczem i inną treścią zwraca 422. |
-| `POST /orders/{orderId}/payments` | Nowa próba płatności po nieudanej poprzedniej, dopóki zamówienie jest w stanie `PendingPayment`. Wymaga tokenu śledzenia. Jeżeli istnieje płatność `Pending`, zwraca jej adres zamiast tworzyć nową, więc ponowienie żądania jest bezpieczne. |
+| `POST /orders` | Złożenie zamówienia. Wymaga nagłówka `Idempotency-Key` (8.1). Zwraca `OrderId`, `PaymentUrl` i token śledzenia. Zasady ponowienia: 4.2 i 4.4. |
+| `POST /orders/{orderId}/payments` | Nowa próba płatności po nieudanej poprzedniej (4.4). Wymaga tokenu śledzenia. |
 | `POST /orders/{orderId}/cancel` | Anulowanie zamówienia przez klienta. |
 | `GET /orders/{orderId}` | Status zamówienia i dostawy. Wymaga uwierzytelnienia lub tokenu śledzenia (nagłówek `X-Tracking-Token`). |
 
@@ -310,7 +305,7 @@ Zasada podziału:
 **Dlaczego utworzenie płatności nie idzie przez Outbox.** Outbox jest potrzebny tam, gdzie utrata wywołania po zatwierdzeniu zmiany stanu prowadzi do niespójności, której nikt nie naprawi, np. pieniądze pobrane, a zamówienie nieprzekazane do apteki. Przy tworzeniu płatności taka awaria jest nieszkodliwa:
 
 - Jeżeli klient nie otrzymał `PaymentUrl`, nie zapłacił, więc żadne środki nie zmieniły właściciela.
-- Rekord `Payment` z kluczem idempotencji jest zapisywany przed wywołaniem operatora. Ponowienie `POST /orders` wznawia tę samą płatność z tym samym kluczem, więc operator zwraca tę samą transakcję zamiast tworzyć drugą.
+- Rekord `Payment` z kluczem idempotencji jest zapisywany przed wywołaniem operatora, więc ponowienie żądania wznawia tę samą transakcję u operatora (4.4).
 - Jeżeli operator utworzył płatność, a odpowiedź nie dotarła, webhook i tak zostanie przypisany: płatność jest odnajdywana po naszym identyfikatorze przekazanym operatorowi, a brakujący `ExternalPaymentId` jest uzupełniany przy przetwarzaniu webhooka.
 - Płatności `Pending` bez rozstrzygnięcia są objęte uzgadnianiem stanu (8.6) i anulowane przy wygaśnięciu zamówienia (8.4).
 
@@ -366,16 +361,7 @@ Apteka jest właścicielem danych magazynowych i odpowiada za poprawność opera
 
 Rezerwacja musi być operacją atomową z punktu widzenia systemu apteki. Nie należy wykonywać osobnego sprawdzenia dostępności, a następnie niezależnej próby rezerwacji, ponieważ równoległe zamówienia mogłyby doprowadzić do sprzedaży większej liczby produktów niż dostępna.
 
-**Wymagania wobec Pharmacy API:**
-
-- atomowa rezerwacja wszystkich pozycji zamówienia (preferowane);
-- obsługa klucza idempotencji (`Idempotency-Key`);
-- możliwość zwolnienia rezerwacji;
-- możliwość sprawdzenia statusu rezerwacji;
-- określony czas ważności rezerwacji;
-- jednoznaczne identyfikatory rezerwacji.
-
-Jeżeli apteka nie oferuje atomowej rezerwacji całego koszyka, rezerwacja jest realizowana jako Saga (patrz 8.3).
+Wymagania wobec Pharmacy API opisuje 7.1. Jeżeli apteka nie oferuje atomowej rezerwacji całego koszyka, rezerwacja jest realizowana jako Saga (patrz 8.3).
 
 Po udanej rezerwacji zamówienie przechodzi do stanu `PendingPayment`. Jeżeli rezerwacja się nie powiedzie, zamówienie przechodzi do stanu `Canceled`, a klient otrzymuje informację o niedostępności produktów.
 
@@ -405,7 +391,7 @@ Przetwarzanie webhooka płatności:
 4. Background Worker weryfikuje kwotę i walutę. Dla zdarzeń zmieniających stan finansowy (sukces płatności, zwrot) może dodatkowo potwierdzić status w API operatora, jeżeli kontrakt operatora tego wymaga lub podpis nie obejmuje całej treści.
 5. W jednej transakcji aktualizuje status płatności, status zamówienia, zapisuje wpis `OrderStatusHistory` oraz wiadomość Outbox `SubmitOrder`.
 
-**Czas płatności.** O tym, czy płatność zdążyła przed wygaśnięciem rezerwacji, decyduje czas zdarzenia u operatora (`occurredAt`), a nie czas dostarczenia webhooka. Czas jest porównywany w UTC: przesunięcie strefowe z wartości jest uwzględniane, a wartość bez przesunięcia oznacza UTC, niezależnie od strefy hosta. Zdarzenie sukcesu bez tego pola nie zmienia płatności ani zamówienia — wpis Inbox dostaje status `Failed` i czeka na operatora.
+**Czas płatności.** O tym, czy płatność zdążyła przed wygaśnięciem rezerwacji, decyduje czas zdarzenia u operatora, porównywany w UTC, a nie czas dostarczenia webhooka. Zdarzenie sukcesu bez czasu nie zmienia płatności ani zamówienia i czeka na decyzję operatora.
 
 **Kolejna próba płatności.** Nieudana próba płatności zmienia jedynie status rekordu `Payment` na `Failed`. Zamówienie pozostaje w stanie `PendingPayment`, a klient może podjąć kolejną próbę przez `POST /orders/{orderId}/payments`, dopóki rezerwacja jest ważna. Kolejna próba tworzy nowy rekord `Payment` z nowym kluczem idempotencji. Jeżeli istnieje płatność `Pending`, endpoint zwraca jej adres, więc powtórzenie żądania nie tworzy drugiej płatności. Gwarantuje to filtrowany indeks unikalny (5.8).
 
@@ -423,7 +409,7 @@ Zamówienie zmienia status wyłącznie w reakcji na wynik końcowy płatności (
 
 **Wyścig płatności z wygaśnięciem.** Webhook potwierdzający płatność i zadanie wygaszające rezerwację mogą równocześnie zmieniać to samo zamówienie w stanie `PendingPayment`. Rozstrzyga to optymistyczna kontrola współbieżności:
 
-- `Order.Version` jest tokenem współbieżności zwiększanym przy każdym przejściu stanu. Z dwóch równoległych zapisów udaje się tylko pierwszy, a drugi otrzymuje konflikt (`DbUpdateConcurrencyException`) i jego transakcja jest wycofywana w całości, razem ze statusem płatności i wpisem Outbox.
+- `Order.Version` jest tokenem współbieżności zwiększanym przy każdym przejściu stanu. Z dwóch równoległych zapisów udaje się tylko pierwszy, a drugi otrzymuje konflikt współbieżności i jego transakcja jest wycofywana w całości, razem ze statusem płatności i wpisem Outbox.
 - Worker traktuje konflikt jak błąd przejściowy: wpis Inbox lub zadanie są ponawiane i za drugim razem widzą aktualny stan zamówienia.
 - Jeżeli wygrało wygaśnięcie, ponowione przetworzenie webhooka zastaje zamówienie `Expired`. Płatność jest oznaczana jako `Succeeded`, a zamówienie przechodzi do `Refunding` z wiadomością Outbox zwrotu. Przejście `Expired → Paid` nie istnieje, więc wygasłe zamówienie nie trafi do apteki z nieważną rezerwacją.
 - Jeżeli wygrała płatność, zadanie wygaszające zastaje zamówienie `Paid` i je pomija.
@@ -449,7 +435,7 @@ Kurier otrzymuje wyłącznie dane niezbędne do realizacji dostawy:
 - ewentualne instrukcje dostawy;
 - kod odbioru, jeżeli przewoźnik obsługuje taką weryfikację.
 
-Kurier nie otrzymuje danych faktury, danych płatności ani listy zakupionych produktów.
+Kurier nie otrzymuje danych faktury, danych płatności, historii zamówień klienta ani listy zakupionych produktów.
 
 Po odebraniu przesyłki przez kuriera zamówienie przechodzi do stanu `InDelivery`.
 
@@ -511,7 +497,7 @@ Klient otrzymuje powiadomienie o zakończeniu realizacji zamówienia.
 
 1. Przesyłka wraca do apteki, a dostawa przechodzi do `Returning`. Zamówienie pozostaje w `InDelivery`, a klient otrzymuje powiadomienie.
 2. Apteka potwierdza przyjęcie zwrotu, dostawa przechodzi do `ReturnedToPharmacy`, a zamówienie do `Refunding`.
-3. O dalszym postępowaniu ze zwróconym towarem decyduje apteka zgodnie z przepisami (założenie 21).
+3. O dalszym postępowaniu ze zwróconym towarem decyduje apteka zgodnie z przepisami (założenie 20).
 
 Zwrot pieniędzy następuje dopiero po potwierdzeniu zwrotu towaru, a nie w chwili nieudanego doręczenia, ponieważ przesyłka może jeszcze zostać doręczona przy kolejnej próbie przewoźnika. Alternatywa do decyzji biznesowej: zamiast zwrotu pieniędzy ponowna wysyłka (nowy rekord `Delivery`, zamówienie wraca do `ReadyForPickup`). Wymaga ona dodatkowego przejścia stanu i ustalenia, kto ponosi koszt ponownej dostawy.
 
@@ -638,7 +624,7 @@ stateDiagram-v2
 
 Przejście `ReadyForPickup → Refunding` następuje dopiero po wyczerpaniu ponowień lub decyzji operatora (patrz 8.3).
 
-Każde przejście zwiększa `Order.Version`. Równoległe próby zmiany stanu tego samego zamówienia są rozstrzygane przez optymistyczną kontrolę współbieżności (4.4, 5.1). Nie istnieje przejście `Expired → Paid`: płatność, która dotrze po wygaśnięciu, jest zwracana.
+Każde przejście zwiększa `Order.Version`. Równoległe zmiany stanu, w tym wyścig płatności z wygaśnięciem, opisuje 4.4.
 
 ### 4.12. Diagram sekwencji — scenariusze błędów
 
@@ -717,14 +703,6 @@ Lokalne odwzorowanie apteki. Nie przechowuje danych magazynowych ani informacji 
 | ExternalId    | string           | Identyfikator apteki w systemie zewnętrznym.                      |
 | PickupAddress | Address          | Adres odbioru przesyłek przez kuriera.                            |
 | IsActive      | bool             | Informacja, czy apteka jest aktywna i może przyjmować zamówienia. |
-
-Pole `Provider` służy do wyboru implementacji interfejsu `IPharmacyClient`, np.:
-
-- `ProviderA` → `ProviderAPharmacyClient`
-- `ProviderB` → `ProviderBPharmacyClient`
-
-Dzięki temu logika biznesowa pozostaje niezależna od szczegółów poszczególnych integracji.
-
 ### 5.3. Order
 
 Centralna encja modelu.
@@ -752,11 +730,11 @@ Centralna encja modelu.
 
 `TotalAmount` jest przechowywany mimo możliwości wyliczenia, ponieważ stanowi kwotę zatwierdzoną przez klienta i weryfikowaną w webhooku płatności.
 
-`PharmacyName` i `PharmacyAddress` są snapshotem, ponieważ apteka jest sprzedawcą (założenie 21). Potwierdzenie zamówienia i dokumenty muszą wskazywać sprzedawcę z chwili zakupu, nawet jeśli dane apteki w rejestrze później się zmienią.
+`PharmacyName` i `PharmacyAddress` są snapshotem, ponieważ apteka jest sprzedawcą (założenie 20). Potwierdzenie zamówienia i dokumenty muszą wskazywać sprzedawcę z chwili zakupu, nawet jeśli dane apteki w rejestrze później się zmienią.
 
 ### 5.4. OrderPersonalData
 
-Dane osobowe związane z zamówieniem, wydzielone z tabeli `Order` w celu kontroli dostępu i anonimizacji po upływie okresu przechowywania (9.1). Relacja 1:1 z `Order`, kluczem głównym jest `OrderId`. W EF Core tabela jest mapowana jako owned types encji `Order`.
+Dane osobowe związane z zamówieniem, wydzielone z tabeli `Order` w celu kontroli dostępu i anonimizacji po upływie okresu przechowywania (9.1). Relacja 1:1 z `Order`, kluczem głównym jest `OrderId`.
 
 | Pole      | Typ              | Opis                                 |
 | --------- | ---------------- | ------------------------------------ |
@@ -767,50 +745,16 @@ Dane osobowe związane z zamówieniem, wydzielone z tabeli `Order` w celu kontro
 
 #### 5.4.1. Value objects
 
-**Address**
-
-| Pole            | Typ     | Opis              |
-| --------------- | ------- | ----------------- |
-| Street          | string  | Ulica.            |
-| BuildingNumber  | string  | Numer budynku.    |
-| ApartmentNumber | string? | Numer lokalu.     |
-| PostalCode      | string  | Kod pocztowy.     |
-| City            | string  | Miejscowość.      |
-| CountryCode     | string  | Kod kraju.        |
-
-**CustomerDetails** (kupujący)
-
-| Pole        | Typ    | Opis            |
-| ----------- | ------ | --------------- |
-| FirstName   | string | Imię.           |
-| LastName    | string | Nazwisko.       |
-| Email       | string | Adres e-mail.   |
-| PhoneNumber | string | Numer telefonu. |
-
-**DeliveryDetails** (odbiorca)
-
-| Pole                 | Typ     | Opis                          |
-| -------------------- | ------- | ----------------------------- |
-| FirstName            | string  | Imię odbiorcy.                |
-| LastName             | string  | Nazwisko odbiorcy.            |
-| PhoneNumber          | string  | Numer telefonu odbiorcy.      |
-| Address              | Address | Adres dostawy.                |
-| DeliveryInstructions | string? | Dodatkowe instrukcje dostawy. |
+| Value object | Pola |
+|---|---|
+| `Address` | `Street`, `BuildingNumber`, `ApartmentNumber?`, `PostalCode`, `City`, `CountryCode` |
+| `CustomerDetails` (kupujący) | `FirstName`, `LastName`, `Email`, `PhoneNumber` |
+| `DeliveryDetails` (odbiorca) | `FirstName`, `LastName`, `PhoneNumber`, `Address` (adres dostawy), `DeliveryInstructions?` |
+| `InvoiceDetails` | `Type` (`Person` / `Company`), `FirstName?`, `LastName?`, `CompanyName?`, `TaxIdentificationNumber?`, `Address` |
 
 Kupujący i odbiorca mogą być różnymi osobami, dlatego dane odbiorcy nie są automatycznie utożsamiane z danymi kupującego.
 
-**InvoiceDetails**
-
-| Pole                    | Typ         | Opis                                   |
-| ----------------------- | ----------- | -------------------------------------- |
-| Type                    | InvoiceType | `Person` lub `Company`.                |
-| FirstName               | string?     | Imię (faktura na osobę prywatną).      |
-| LastName                | string? | Nazwisko (faktura na osobę prywatną).  |
-| CompanyName             | string? | Nazwa firmy.                           |
-| TaxIdentificationNumber | string? | Numer identyfikacji podatkowej.        |
-| Address                 | Address | Adres do faktury.                      |
-
-Wymagane jest podanie `CompanyName` i `TaxIdentificationNumber` (faktura na firmę) albo `FirstName` i `LastName` (faktura na osobę prywatną). Niepuste pole `Type` pozwala jednoznacznie odróżnić brak faktury od faktury z pustymi polami opcjonalnymi.
+Faktura wymaga `CompanyName` i `TaxIdentificationNumber` (firma) albo `FirstName` i `LastName` (osoba prywatna). Niepuste pole `Type` pozwala jednoznacznie odróżnić brak faktury od faktury z pustymi polami opcjonalnymi.
 
 ### 5.5. OrderItem
 
@@ -891,7 +835,7 @@ Nowa próba powstaje dopiero wtedy, gdy poprzednia ma status końcowy `Failed` l
 
 Rekordy `Payment` są chronione przed równoległym nadpisaniem przez techniczny token współbieżności (`rowversion`): dwa różne zdarzenia tej samej płatności przetwarzane jednocześnie nie mogą oba się zapisać.
 
-Dane kart płatniczych nie są przechowywane w systemie.
+Dane kart płatniczych nie są przechowywane w systemie; obsługuje je operator spełniający odpowiednie wymagania bezpieczeństwa.
 
 ### 5.9. Delivery
 
@@ -1016,9 +960,7 @@ W przyszłości, w przypadku obsługi jednego zamówienia realizowanego przez wi
 
 ## 6. Diagram ERD
 
-### 6.1. Encje domenowe
-
-Typ `Address` oznacza grupę kolumn: `Street`, `BuildingNumber`, `ApartmentNumber`, `PostalCode`, `City`, `CountryCode`. Value objects w `OrderPersonalData` są przedstawione jako grupy kolumn z prefiksem.
+Diagram pokazuje klucze i relacje encji domenowych; pełne listy pól są w rozdziale 5. Tabele infrastrukturalne (5.11) nie mają relacji z encjami domenowymi, więc diagram ich nie obejmuje.
 
 ```mermaid
 erDiagram
@@ -1038,183 +980,73 @@ erDiagram
 
     Pharmacy {
         Guid Id PK
-        string Name
-        string Provider
-        string ExternalId
-        Address PickupAddress
-        bool IsActive
     }
 
     Order {
         Guid Id PK
         Guid PharmacyId FK
-        string PharmacyName
-        Address PharmacyAddress
-        Guid CustomerId
-        string Status
-        decimal ItemsAmount
-        decimal DeliveryFee
-        decimal TotalAmount
-        string Currency
         string IdempotencyKey UK
-        string RequestHash
-        string TrackingTokenHash
-        DateTime TrackingTokenExpiresAt
-        string CancellationReason
-        int Version
-        DateTime CreatedAt
-        DateTime UpdatedAt
     }
 
     OrderPersonalData {
         Guid OrderId PK, FK
-        string Buyer_FirstName
-        string Buyer_LastName
-        string Buyer_Email
-        string Buyer_PhoneNumber
-        string Recipient_FirstName
-        string Recipient_LastName
-        string Recipient_PhoneNumber
-        Address Recipient_Address
-        string Recipient_DeliveryInstructions
-        string Invoice_Type
-        string Invoice_FirstName
-        string Invoice_LastName
-        string Invoice_CompanyName
-        string Invoice_TaxIdentificationNumber
-        Address Invoice_Address
     }
 
     OrderItem {
         Guid Id PK
         Guid OrderId FK
-        string ProductId
-        string ProductName
-        string Strength
-        string Form
-        string PackageSize
-        string Gtin
-        decimal UnitPrice
-        decimal VatRate
-        int Quantity
     }
 
     Reservation {
         Guid Id PK
         Guid OrderId FK
-        string ExternalReservationId
         string IdempotencyKey UK
-        string Status
-        DateTime ExpiresAt
-        DateTime CreatedAt
-        DateTime UpdatedAt
     }
 
     ReservationItem {
         Guid Id PK
         Guid ReservationId FK
         Guid OrderItemId FK
-        string ExternalReservationItemId
-        string Status
     }
 
     Payment {
         Guid Id PK
         Guid OrderId FK
-        string Type
         Guid ParentPaymentId FK
-        string ExternalPaymentId
         string IdempotencyKey UK
-        string Status
-        decimal Amount
-        string Currency
-        string FailureReason
-        bool NeedsReview
-        DateTime CreatedAt
-        DateTime UpdatedAt
     }
 
     Delivery {
         Guid Id PK
         Guid OrderId FK
-        string ExternalDeliveryId
         string IdempotencyKey UK
-        string Status
-        string CourierReference
-        string TrackingUrl
-        string HandoverCode
-        DateTime PickedUpAt
-        DateTime DeliveredAt
-        DateTime CreatedAt
-        DateTime UpdatedAt
     }
 
     OrderStatusHistory {
         Guid Id PK
         Guid OrderId FK
-        int Sequence
-        string PreviousStatus
-        string NewStatus
-        DateTime ChangedAt
-        string Reason
-        string TraceId
     }
 ```
-
-### 6.2. Tabele infrastrukturalne
-
-```mermaid
-erDiagram
-    OutboxMessage {
-        Guid Id PK
-        Guid AggregateId
-        string EventType
-        string Payload
-        string Status
-        DateTime CreatedAt
-        DateTime ProcessedAt
-        DateTime NextAttemptAt
-        DateTime LockedUntil
-        int RetryCount
-        string LastError
-        string TraceId
-    }
-
-    WebhookInbox {
-        Guid Id PK
-        string Source "UK złożony (Source, ExternalEventId)"
-        string ExternalEventId "UK złożony (Source, ExternalEventId)"
-        string EventType
-        string Payload
-        string Status
-        DateTime ReceivedAt
-        DateTime ProcessedAt
-        DateTime NextAttemptAt
-        DateTime LockedUntil
-        int RetryCount
-        string LastError
-    }
-```
-
-Para `Source` + `ExternalEventId` stanowi jeden złożony klucz unikalny.
 
 ---
 
 ## 7. Integracje zewnętrzne
 
+Każda integracja jest odizolowana dedykowanym adapterem: `IPharmacyClient`, `IPaymentClient` i `ICourierClient` (ADR-003). Adaptery aptek są wewnętrzną częścią modułu Pharmacy. Pozostałe moduły korzystają z jego kontraktu (`IPharmacyGateway`), który wybiera adapter właściwy dla apteki (`Pharmacy.Provider`) i stosuje timeout wywołania.
+
+Wszystkie powiadomienia od dostawców muszą być weryfikowane pod względem autentyczności (podpis) i poprawności danych.
+
 ### 7.1. Pharmacy API
 
 Odpowiada za:
 
-- udostępnianie katalogu produktów, cen i stawek VAT;
-- przekazywanie informacji o dostępności;
-- atomową rezerwację produktów;
-- zwalnianie rezerwacji;
-- sprawdzanie statusu rezerwacji;
+- udostępnianie katalogu produktów, cen, stawek VAT i orientacyjnej dostępności (może być cache'owana w naszej aplikacji);
+- atomową rezerwację wszystkich pozycji zamówienia (preferowane; w przeciwnym razie Saga, 8.3), z obsługą klucza idempotencji, określonym czasem ważności i jednoznacznymi identyfikatorami;
+- zwalnianie rezerwacji i sprawdzanie jej statusu;
 - przyjęcie zamówienia do realizacji;
 - potwierdzenie gotowości zamówienia do odbioru.
 
-Dostępność może być cache'owana w naszej aplikacji, ale ostateczna decyzja o rezerwacji należy do apteki.
+Ostateczna decyzja o rezerwacji należy do apteki.
 
 ### 7.2. Payment Provider API
 
@@ -1235,8 +1067,6 @@ Odpowiada za:
 - przekazywanie statusów dostawy;
 - przekazywanie lokalizacji kuriera;
 - potwierdzanie odbioru i dostarczenia przesyłki.
-
-Wszystkie powiadomienia od dostawców muszą być weryfikowane pod względem autentyczności (podpis) i poprawności danych.
 
 ---
 
@@ -1306,11 +1136,7 @@ Background Worker okresowo wyszukuje zamówienia w stanie `PendingPayment`, któ
 
 Operacja musi być idempotentna. System nie może zakładać, że lokalny status automatycznie odzwierciedla stan po stronie apteki.
 
-Zmiana stanu zamówienia podlega kontroli współbieżności (`Order.Version`). Jeżeli w tym samym czasie webhook potwierdził płatność, wygaśnięcie przegrywa i jest pomijane przy ponowieniu (4.4).
-
-Anulowanie płatności u operatora może się nie udać, bo klient właśnie ją zakończył. Wtedy nadejdzie webhook sukcesu, a płatność zostanie zwrócona (8.3).
-
-Aby takie przypadki były rzadkie:
+Wyścig z równoczesnym potwierdzeniem płatności rozstrzyga `Order.Version` (4.4). Anulowanie płatności u operatora może się nie udać, bo klient właśnie ją zakończył; wtedy płatność zostanie zwrócona (8.3). Aby takie przypadki były rzadkie:
 
 - płatność jest tworzona z czasem ważności u operatora (jeżeli operator to obsługuje) krótszym od pozostałego czasu rezerwacji, z marginesem na dostarczenie webhooka (np. 2 minuty);
 - zamówienie wygasa lokalnie dopiero po upływie tego marginesu, a nie dokładnie w chwili `Reservation.ExpiresAt`.
@@ -1322,7 +1148,7 @@ Dla integracji zewnętrznych stosowane są:
 - timeouty (maksymalnie 5 s na wywołanie);
 - ponawianie błędów przejściowych z exponential backoff;
 - Circuit Breaker;
-- ograniczenie liczby prób, dobrane tak, by przetrwać wielogodzinną awarię dostawcy (przy backoffie ograniczonym do 5 minut np. 50 prób to około 3,5 godziny);
+- ograniczenie liczby prób, dobrane tak, by przetrwać wielogodzinną awarię dostawcy;
 - oznaczanie trwale nieprzetwarzalnych operacji jako `Failed` oraz generowanie alertów wymagających interwencji operatora.
 
 Ponawiane są wyłącznie błędy techniczne (problemy sieciowe, timeouty, chwilowa niedostępność usługi). Błędy biznesowe — brak dostępności produktu, odrzucenie płatności, błędy walidacji — nie są ponawiane automatycznie.
@@ -1349,7 +1175,7 @@ Szczególną uwagę należy zwrócić na dane dotyczące produktów leczniczych,
 - obsługi reklamacji i roszczeń;
 - dokumentacji sprzedaży wysyłkowej prowadzonej przez aptekę.
 
-Okresy przechowywania wynikają z tych obowiązków i muszą zostać ustalone z działem prawnym (założenie 21). Dokument nie przyjmuje konkretnych wartości.
+Okresy przechowywania wynikają z tych obowiązków i muszą zostać ustalone z działem prawnym (założenie 20). Dokument nie przyjmuje konkretnych wartości.
 
 Po upływie najdłuższego z nich zadanie okresowe anonimizuje `OrderPersonalData` (nadpisuje dane osobowe), a zamówienie z pozycjami pozostaje do celów statystycznych. Wydzielenie tabeli sprawia, że anonimizacja dotyczy jednego miejsca.
 
@@ -1361,12 +1187,7 @@ Pozostałe dane:
 
 ### 9.2. Dostęp kuriera
 
-Kurier otrzymuje wyłącznie dane niezbędne do wykonania dostawy (patrz 4.6). Nie ma dostępu do:
-
-- danych faktury;
-- danych płatności;
-- historii zamówień klienta;
-- listy zakupionych produktów.
+Kurier otrzymuje wyłącznie dane niezbędne do wykonania dostawy, wymienione w 4.6.
 
 ### 9.3. Śledzenie zamówienia
 
@@ -1387,7 +1208,6 @@ Rozważana alternatywa: losowy token przechowywany wyłącznie jako skrót. Nie 
 
 Token:
 
-- ma 256 bitów i jest nieprzewidywalny bez znajomości sekretu serwera;
 - uprawnia do odczytu statusu zamówienia i lokalizacji kuriera oraz do rozpoczęcia nowej próby płatności za to zamówienie (`POST /orders/{orderId}/payments`). Nie pozwala zmienić danych zamówienia ani odczytać danych osobowych. Najgorszym skutkiem wycieku w zakresie płatności jest to, że obca osoba opłaci cudze zamówienie;
 - może zostać unieważniony przez wygenerowanie nowego tokenu (do wyliczenia HMAC dołączana jest wtedy wersja tokenu zapisana w zamówieniu);
 - ma określony czas ważności (`TrackingTokenExpiresAt`).
@@ -1403,11 +1223,6 @@ Samo `OrderId` nie jest sekretem umożliwiającym dostęp do danych zamówienia.
 - limit jednocześnie nieopłaconych zamówień dla jednego numeru telefonu, adresu e-mail i sesji;
 - CAPTCHA lub wymaganie konta po wykryciu nietypowego ruchu;
 - monitoring odsetka rezerwacji wygasających bez płatności (10.3).
-
-### 9.5. Płatności
-
-System nie przechowuje danych kart płatniczych. Obsługa danych płatniczych należy do operatora spełniającego odpowiednie wymagania bezpieczeństwa.
-
 ---
 
 ## 10. Wdrożenie i obserwowalność
@@ -1465,14 +1280,12 @@ Wszystkie logi zawierają `OrderId` (jeśli jest znane) oraz `TraceId`, co umoż
 | Zgubiony lub opóźniony webhook | WebhookInbox, idempotentne przetwarzanie i uzgadnianie stanu. |
 | Wygaśnięcie rezerwacji podczas płatności | Odpowiednia długość TTL, stan `Expired` i obsługa spóźnionych płatności. |
 | Awaria operatora kurierskiego | Retry, Circuit Breaker i możliwość ręcznej obsługi. |
-| Utrata zdarzenia pomiędzy zapisem w bazie a wywołaniem zewnętrznym | Transactional Outbox. |
-| Wielokrotne przetworzenie zdarzenia | Idempotentni konsumenci i unikalne identyfikatory zdarzeń. |
 | Ujawnienie danych klienta | Minimalizacja danych, wydzielona tabela danych osobowych i kontrola dostępu. |
 | Przewoźnik nie udostępnia webhooków lub lokalizacji na żywo | Odpytywanie API przez Workera; w ostateczności tylko status i `TrackingUrl` (4.7). |
 | Nieobecność odbiorcy | Ponowna próba doręczenia, a następnie zwrot do apteki i zwrot płatności (4.8). |
 | Wydanie przesyłki niewłaściwej osobie | Kod odbioru wysyłany wyłącznie odbiorcy i weryfikowany przez kuriera. Kod nie jest widoczny w widoku śledzenia (4.8). |
 | Ograniczenia prawne sprzedaży leków bez recepty | Weryfikacja limitów przez aptekę podczas rezerwacji (założenie 19). |
-| Niejasny podział odpowiedzialności prawnej za sprzedaż wysyłkową | Apteka jako sprzedawca (założenie 21); weryfikacja prawna i umowy z aptekami oraz przewoźnikiem przed wdrożeniem. |
+| Niejasny podział odpowiedzialności prawnej za sprzedaż wysyłkową | Apteka jako sprzedawca (założenie 20); weryfikacja prawna i umowy z aptekami oraz przewoźnikiem przed wdrożeniem. |
 | Równoległa zmiana stanu zamówienia (płatność i wygaśnięcie) | Optymistyczna kontrola współbieżności (`Order.Version`), ponowienie przegranej operacji, brak przejścia `Expired → Paid` (4.4). |
 | Wyciek sekretu tokenów śledzenia | Magazyn sekretów, rotacja z okresem przejściowym, unieważnienie wszystkich tokenów w razie wycieku (9.3). |
 | Odtworzenie przechwyconego webhooka | Podpis, unikalność zdarzenia i okno czasowe znacznika czasu (4.4). |
@@ -1595,9 +1408,7 @@ Koszyk jest przechowywany w Redis i zawiera jedynie identyfikatory produktów or
 Koszyk jest danymi tymczasowymi i nie jest źródłem prawdy o cenach ani dostępności. Przechowywanie go w SQL Server nie daje korzyści, a zwiększa obciążenie bazy.
 
 **Rozważane alternatywy**
-Koszyk w SQL Server — trwały, ale niepotrzebnie obciąża bazę transakcyjną. Koszyk wyłącznie po stronie klienta (local storage) — prostszy, ale uniemożliwia kontynuację na innym urządzeniu po zalogowaniu.
-
-Koszyk po stronie serwera pozwala też scalić koszyk gościa z koszykiem klienta w chwili zalogowania, według reguł opisanych w 4.1. Przy koszyku w local storage scalanie musiałaby wykonywać każda aplikacja kliencka osobno.
+Koszyk w SQL Server — trwały, ale niepotrzebnie obciąża bazę transakcyjną. Koszyk wyłącznie po stronie klienta (local storage) — prostszy, ale uniemożliwia kontynuację na innym urządzeniu i scalanie koszyka gościa po zalogowaniu (4.1).
 
 **Konsekwencje**
 Utrata danych Redis oznacza utratę koszyków (NFR-09). Jest to akceptowalne, bo koszyk nie zawiera zobowiązań — klient może go odtworzyć.
@@ -1617,98 +1428,7 @@ Synchroniczne przetwarzanie w żądaniu webhooka — prostsze, ale błąd lub d�
 
 ---
 
-## 13. Zakres przykładowej implementacji
-
-Przykładowy kod (.NET 10, ASP.NET Core minimal API, EF Core, SQL Server) obejmuje wycinek procesu od złożenia zamówienia do przekazania opłaconego zamówienia do apteki. Ten fragment zawiera najwięcej decyzji dotyczących spójności: atomową rezerwację, idempotencję, weryfikację płatności oraz Inbox/Outbox. Instrukcja uruchomienia znajduje się w `README.md`.
-
-### 13.1. Zakres funkcjonalny
-
-| Element | Opis |
-|---|---|
-| `POST /orders` | Snapshot cen z apteki → zamówienie w stanie `Reserving` → atomowa rezerwacja → `PendingPayment` → inicjowanie płatności. Zwraca `PaymentUrl` i token śledzenia. Ponowienie z tym samym kluczem wznawia przerwany krok, ale nie tworzy nowej płatności po nieudanej. Ponowienie z inną treścią zwraca 422. Adres e-mail kupującego jest sprawdzany składniowo (bez spacji, domena z rozszerzeniem); błędny kończy się odpowiedzią 400. Istnienie skrzynki nie jest weryfikowane. |
-| `POST /orders/{id}/payments` | Nowa próba płatności po nieudanej lub anulowanej; wymaga nagłówka `X-Tracking-Token`, zamówienie musi być w `PendingPayment`, mieć ważną rezerwację i żadnej płatności do wyjaśnienia (w przeciwnym razie 409). Wznawia istniejącą płatność `Pending` zamiast tworzyć drugą. |
-| Pole `paymentState` | Odpowiedź `POST /orders` dla zamówienia w `PendingPayment` mówi, co dalej: `Ready`, `ProviderUnavailable` (ponów to samo żądanie), `PreviousAttemptFailed`, `ReservationExpired`, `AlreadyPaid`, `UnderReview`. |
-| `POST /webhooks/payments` | Weryfikacja podpisu HMAC i zapis w `WebhookInbox`. |
-| Inbox Worker | Weryfikacja kwoty i waluty, `Payment = Succeeded`, `Order = Paid`, wpis Outbox — w jednej transakcji. |
-| Outbox Worker | Wiadomość `SubmitOrder`: przekazanie zamówienia do apteki, `Reservation = Consumed`, `Order = SubmittedToPharmacy`. |
-| `GET /orders/{id}` | Status, kwoty, pozycje i historia statusów. Wymaga nagłówka `X-Tracking-Token`. |
-| `POST /dev/payments/{id}/complete` | Tylko w środowisku Development: symulacja operatora płatności wysyłającego podpisany webhook. |
-
-### 13.2. Struktura kodu i CQRS
-
-Kod obejmuje cztery moduły z 3.2: Order, Reservation, Payment i Pharmacy (w kodzie: `Orders`, `Reservations`, `Payments`, `Pharmacies`). Modułów Catalog, Cart, Delivery i Notification nie ma; dane produktów potrzebne do snapshotu cen moduł Orders pobiera bezpośrednio przez kontrakt modułu Pharmacies. Każdy moduł składa się z trzech projektów:
-
-| Projekt | Zawartość | Zależności |
-|---|---|---|
-| `Modules.X.Domain` | Encje, value objecty, maszyna stanów. | Tylko `SharedKernel`. |
-| `Modules.X.Contracts` | Publiczne API modułu: interfejsy i DTO (`IOrderPaymentEvents`, `IPaymentService`, `IReservationService`, `IPharmacyGateway`). | Tylko `SharedKernel`. |
-| `Modules.X` | Funkcjonalności (komenda/zapytanie + handler + endpoint), implementacje kontraktów, adaptery, konfiguracja EF Core własnych tabel. | Własne `Domain` i `Contracts`, `Contracts` innych modułów, `BuildingBlocks`. |
-
-Pozostałe projekty:
-
-| Projekt | Zawartość |
-|---|---|
-| `SharedKernel` | Typy bez zależności: `Result`/`Error`, interfejsy CQRS, `Address`, `TransientIntegrationException`. |
-| `BuildingBlocks` | Infrastruktura techniczna: rejestracja handlerów, dekorator logujący, mapowanie błędów na HTTP, wywołania z timeoutem, Inbox/Outbox z procesorami. |
-| `Persistence` | `AppDbContext`, klucze obce między modułami i migracje. Jedyne miejsce, które zna schemat całej bazy. |
-| `Hosting` | Wspólna kompozycja modułów dla obu hostów. |
-| `Api` | Host HTTP: endpointy, Scalar, migracje i dane demonstracyjne przy starcie (Development). |
-| `Worker` | Host procesorów Inbox/Outbox. Nie migruje bazy — czeka, aż migracje zostaną zastosowane. |
-
-Moduły zależą wyłącznie od bazowego `DbContext` i dostępu do własnych tabel (np. `db.Orders()`), więc nie odwołują się do `Persistence`. Każdy moduł ma własny schemat bazy danych. Granice modułów są sprawdzane testami architektury. Dodanie modułu oznacza: trzy projekty, rejestrację w `Hosting` i `AppDbContext` oraz nową migrację.
-
-CQRS jest zrealizowany bez biblioteki mediatora: komendy i zapytania mają własne interfejsy handlerów (`ICommandHandler`, `IQueryHandler`), które są wstrzykiwane bezpośrednio do endpointów minimal API. Handlery komend są opakowane dekoratorem logującym. Strona odczytu (`GetOrder`) korzysta z projekcji `AsNoTracking` wprost do DTO, bez ładowania agregatu i danych osobowych. Zrezygnowałem z MediatR, ponieważ od wersji 13 wymaga licencji komercyjnej, a mediator nie jest konieczny do rozdzielenia komend od zapytań.
-
-### 13.3. Odwzorowanie mechanizmów z dokumentu
-
-| Mechanizm | Realizacja w kodzie |
-|---|---|
-| Maszyna stanów (4.11) | `Order` — tabela dozwolonych przejść; każde przejście zapisuje `OrderStatusHistory` i zwiększa `Version`. |
-| Idempotencja złożenia zamówienia (8.1) | Unikalny indeks na `Order.IdempotencyKey`. Ponowione żądanie kontynuuje proces od przerwanego kroku. `Order.RequestHash` (SHA-256 z kanonicznej postaci komendy) wykrywa ponowienie z inną treścią — 422. |
-| Ponowienie a nowa próba płatności (4.4) | `IPaymentService.ResumeAsync` (dla `POST /orders`) wznawia płatność `Pending` lub tworzy pierwszą; `IPaymentService.RetryAsync` (dla `POST /orders/{id}/payments`) może utworzyć kolejną po nieudanej. |
-| Timeout ≠ niepowodzenie (8.1) | Po timeoucie zamówienie pozostaje w `Reserving` (HTTP 202). Ponowienie używa tego samego `Reservation.IdempotencyKey`, więc apteka zwraca istniejącą rezerwację. |
-| Klucz zapisany przed wywołaniem (8.1) | `Reservation` i `Payment` są zapisywane w bazie przed wywołaniem zewnętrznego API. |
-| WebhookInbox (8.2) | Złożony indeks unikalny (`Source`, `ExternalEventId`); przetwarzanie asynchroniczne przez Workera. |
-| Transactional Outbox (8.2) | `OutboxMessage` zapisywany w tej samej transakcji co `Order = Paid`. |
-| Wiele instancji Workera (10.2) | Wpisy pobierane pojedynczo z `UPDLOCK, READPAST` i blokadą `LockedUntil`, w kilku równoległych pętlach na procesor (`Messaging:Concurrency`, domyślnie 4). `LockedUntil` jest tokenem współbieżności, więc Worker, który utracił blokadę, nie zapisze wyniku. |
-| Ponowienia i błędy trwałe (8.5) | Exponential backoff do 5 minut, domyślnie 50 prób. Wpis, który trafia w `Failed` (wyczerpane próby lub błąd biznesowy), jest logowany jako `Error`. |
-| Sprzeczne zdarzenia płatności (5.8) | Sukces po wcześniejszej porażce lub anulowaniu oznacza płatność `NeedsReview` (blokuje nowe próby) i zostawia wpis Inbox jako `Failed` dla operatora; porażka po sukcesie i powtórzenia są ignorowane. |
-| Kwoty | Ceny apteki i opłata za dostawę z więcej niż dwoma miejscami po przecinku są odrzucane (422 lub błąd startu), bo baza zaokrągliłaby je, a webhook nie zgodziłby się kwotą. |
-| Odrzucenie przez aptekę (4.5, 8.3) | `SubmitOrderResult` rozróżnia przyjęcie i odmowę; odmowa nie jest ponawiana. |
-| Współbieżność (4.4) | `Order.Version` i `Payment.RowVersion` jako tokeny współbieżności; konflikt w Workerze to wyjątek, więc wpis Inbox/Outbox jest ponawiany na świeżym stanie. Filtrowany indeks unikalny — jedna płatność `Pending` na zamówienie. |
-| Klucze porównywane binarnie | `Order.IdempotencyKey` i `WebhookInbox.ExternalEventId` mają kolację `BIN2`, więc wielkość liter ma znaczenie. |
-| Token śledzenia (9.3) | HMAC z identyfikatora zamówienia i klucza idempotencji; w bazie przechowywany jest wyłącznie skrót SHA-256. |
-| Adaptery dostawców (ADR-003) | `IPharmacyClient` wybierany po `Pharmacy.Provider` (keyed services) wewnątrz modułu Pharmacies; inne moduły korzystają z `IPharmacyGateway`. Płatności: `IPaymentClient`. |
-| API i Worker jako osobne procesy (10.1) | Hosty `Api` i `Worker` korzystają z tych samych modułów i wspólnej bazy; w docker compose działają jako osobne kontenery. |
-
-### 13.4. Świadome uproszczenia
-
-- Nie ma koszyka — pozycje zamówienia są przekazywane w treści `POST /orders`.
-- Nie ma endpointu `POST /orders/{orderId}/cancel` (3.5). Anulowanie wymagałoby zwolnienia rezerwacji w aptece, które nie jest zaimplementowane.
-- Model danych nie zawiera snapshotu apteki (`PharmacyName`, `PharmacyAddress`) ani cech produktu (`Strength`, `Form`, `PackageSize`, `Gtin`) z 5.3 i 5.5 — fałszywa apteka ich nie udostępnia.
-- Webhook płatności nie jest sprawdzany pod kątem okna czasowego (4.4) — chroni go podpis i unikalność `ExternalEventId`. Nie ma retencji Inbox/Outbox (5.11.3), anulowania płatności `Pending` przy wygaśnięciu ani wykonywania zwrotów.
-- Sekret tokenów śledzenia jest w konfiguracji, bez magazynu sekretów i rotacji z okresem przejściowym (9.3).
-- Koszt dostawy to jedna stała opłata z konfiguracji (`DeliveryPricing`) zamiast cennika (założenie 16).
-- Pharmacy API i Payment Provider API są zastąpione implementacjami w pamięci (`FakePharmacyClient`, `FakePaymentClient`). Timeout wywołań jest zaimplementowany, ale retry z circuit breakerem (8.5) nie — byłby konfigurowany na `HttpClient` rzeczywistych adapterów.
-- Poza zakresem pozostają: wygaszanie rezerwacji (8.4), uzgadnianie stanu (8.6), zwroty płatności, dostawa, śledzenie kuriera i SignalR.
-- Płatność dokonana po wygaśnięciu rezerwacji (według czasu operatora w UTC; sukces bez `occurredAt` trafia do Inbox jako `Failed`) i zamówienie odrzucone przez aptekę przechodzą do `Refunding`, ale sam zwrot nie jest zaimplementowany — wymaga operatora. Przy odrzuceniu przez aptekę nie ma ponownej próby rezerwacji (8.3). Płatność dla zamówienia w innym stanie niż `PendingPayment` jest tylko logowana.
-- Nie ma rate limitingu ani limitów nieopłaconych zamówień (9.4), więc anonimowe `POST /orders` może zablokować stan magazynowy.
-- Nie ma alertów ani narzędzia dla operatora: wpisy `Failed` są widoczne w logach i w bazie, a ich ponowne przetworzenie wymaga ręcznej zmiany statusu.
-- Nowa próba płatności i potwierdzenie poprzedniej nie są serializowane. Pozostaje bardzo wąskie okno: inna próba musiałaby powstać i zostać opłacona pomiędzy odczytem płatności a zapisem nowej.
-- Brak uwierzytelniania klientów — dostęp do zamówienia zapewnia wyłącznie token śledzenia. Tokenu nie można unieważnić, bo zamówienie nie przechowuje wersji tokenu (9.3).
-- Obserwowalność (NFR-08, 10.3) jest ograniczona do logów: dekorator komend loguje czas i wynik, a `TraceId` jest zapisywany w `OrderStatusHistory` i `OutboxMessage`. Nie ma OpenTelemetry ani metryk, logi nie mają `OrderId` w scope, a Worker nie kontynuuje śladu na podstawie `OutboxMessage.TraceId`.
-- Jeden `DbContext` z osobnymi schematami zamiast osobnego kontekstu dla każdego modułu. Dzięki temu zmiany kilku modułów zapisują się w jednej transakcji; klucze obce między modułami są zebrane w jednym miejscu (`Persistence`), więc wydzielenie modułu do osobnej bazy wymaga zmian tylko tam.
-- Migracje stosuje host `Api` przy starcie w środowisku Development; docelowo osobny krok wdrożenia.
-
-### 13.5. Testy
-
-- **Testy jednostkowe** — maszyna stanów zamówienia, weryfikacja podpisu webhooka, token śledzenia, atomowość i idempotencja fałszywej apteki, harmonogram ponowień Inbox/Outbox.
-- **Testy architektury** — moduły korzystają z innych modułów wyłącznie przez ich projekty `Contracts`; projekty `Domain` i `Contracts` zależą tylko od `SharedKernel`; moduły nie zależą od `Persistence` ani hostów.
-- **Testy integracyjne** — host `Api` z procesorami Inbox/Outbox dołączonymi w tym samym procesie i SQL Server uruchamianym przez Testcontainers: happy path, idempotencja (także przy równoległych żądaniach), ponowienie z inną treścią (422), brak towaru, timeout apteki z późniejszym ponowieniem, walidacja, webhook poprawny / zduplikowany / z błędnym podpisem / z niezgodną kwotą / nieudana płatność, nowa próba płatności po nieudanej (oraz brak nowej płatności przy ponowieniu `POST /orders`), równoległa zmiana statusu zamówienia (konflikt `Order.Version`), zdarzenia płatności w złej kolejności, awaria apteki przy `SubmitOrder` i odrzucenie zamówienia przez aptekę, anulowana płatność, płatność po wygaśnięciu rezerwacji, cena z trzema miejscami po przecinku, wygasła rezerwacja, utrata blokady wpisu przez Workera, nieaktualna kopia płatności, dostęp do zamówienia bez tokenu, z cudzym i z wygasłym tokenem. Testy nie uruchamiają dwóch procesów Workera jednocześnie.
-
----
-
-## 14. Możliwe rozszerzenia
+## 13. Możliwe rozszerzenia
 
 W kolejnych etapach system można rozbudować o:
 

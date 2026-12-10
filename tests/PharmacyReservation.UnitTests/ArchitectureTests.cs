@@ -14,7 +14,7 @@ using PharmacyReservation.Modules.Reservations.Domain;
 
 namespace PharmacyReservation.UnitTests;
 
-/// <summary>Guards the module boundaries described in DesignDoc 3.2 and 13.</summary>
+/// <summary>Guards the module boundaries described in DesignDoc 3.2 and docs/Implementation.md.</summary>
 public sealed class ArchitectureTests
 {
     private const string ModulePrefix = "PharmacyReservation.Modules.";

@@ -1,6 +1,6 @@
 # Pliki kodu w solucji
 
-Lista plików `.cs` solucji `PharmacyTracker.slnx`, pogrupowana według projektów, z krótkim opisem zawartości. Pominięte są pliki generowane w katalogach `obj/` i `bin/`. Podział na projekty i zależności między nimi opisuje DesignDoc 13.2.
+Lista plików `.cs` solucji `PharmacyTracker.slnx`, pogrupowana według projektów, z krótkim opisem zawartości. Pominięte są pliki generowane w katalogach `obj/` i `bin/`. Podział na projekty i zależności między nimi opisuje [`Implementation.md`](Implementation.md) (sekcja „Struktura kodu i CQRS”).
 
 ## BuildingBlocks
 

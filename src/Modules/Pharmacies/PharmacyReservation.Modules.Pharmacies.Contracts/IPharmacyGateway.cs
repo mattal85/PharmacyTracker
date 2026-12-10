@@ -1,7 +1,7 @@
 namespace PharmacyReservation.Modules.Pharmacies.Contracts;
 
 /// <summary>
-/// Contract of the Pharmacies module: access to the pharmacy's own system (DesignDoc 3.3, ADR-003).
+/// Contract of the Pharmacies module: access to the pharmacy's own system (DesignDoc 7, ADR-003).
 /// Selects the adapter for the pharmacy's provider and applies the integration timeout.
 /// Technical failures throw <see cref="SharedKernel.Integrations.TransientIntegrationException"/>;
 /// business rejections are returned as results.

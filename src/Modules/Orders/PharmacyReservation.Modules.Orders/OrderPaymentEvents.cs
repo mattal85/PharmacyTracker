@@ -20,7 +20,7 @@ internal sealed class OrderPaymentEvents(
 
         if (order.Status != OrderStatus.PendingPayment)
         {
-            // E.g. a late payment for an Expired order: refund flow is outside the sample scope (DesignDoc 13).
+            // E.g. a late payment for an Expired order: refund flow is outside the sample scope (docs/Implementation.md).
             logger.LogWarning(
                 "Payment succeeded for order {OrderId} in status {Status}; manual handling required",
                 orderId,

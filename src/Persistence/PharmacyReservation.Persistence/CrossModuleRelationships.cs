@@ -9,7 +9,7 @@ namespace PharmacyReservation.Persistence;
 /// <summary>
 /// Foreign keys between tables of different modules. They protect data integrity in the shared database,
 /// but no module navigates into another module's entities. Splitting a module into its own database
-/// means dropping its keys here (DesignDoc 3.2).
+/// means dropping its keys here (DesignDoc 3.2; docs/Implementation.md, simplifications).
 /// </summary>
 internal static class CrossModuleRelationships
 {

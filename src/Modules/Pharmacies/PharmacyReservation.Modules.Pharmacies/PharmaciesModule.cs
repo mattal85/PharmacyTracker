@@ -16,7 +16,7 @@ public static class PharmaciesModule
         services.AddCqrsHandlers(typeof(PharmaciesModule).Assembly);
         services.AddScoped<IPharmacyGateway, PharmacyGateway>();
 
-        // One adapter per provider, selected by Pharmacy.Provider (DesignDoc 5.2).
+        // One adapter per provider, selected by Pharmacy.Provider (DesignDoc 7).
         services.AddSingleton<IPharmacyClientResolver, PharmacyClientResolver>();
         services.AddSingleton<FakePharmacyClient>();
         services.AddKeyedSingleton<IPharmacyClient>(
