@@ -405,6 +405,8 @@ Przetwarzanie webhooka płatności:
 4. Background Worker weryfikuje kwotę i walutę. Dla zdarzeń zmieniających stan finansowy (sukces płatności, zwrot) może dodatkowo potwierdzić status w API operatora, jeżeli kontrakt operatora tego wymaga lub podpis nie obejmuje całej treści.
 5. W jednej transakcji aktualizuje status płatności, status zamówienia, zapisuje wpis `OrderStatusHistory` oraz wiadomość Outbox `SubmitOrder`.
 
+**Czas płatności.** O tym, czy płatność zdążyła przed wygaśnięciem rezerwacji, decyduje czas zdarzenia u operatora (`occurredAt`), a nie czas dostarczenia webhooka. Czas jest porównywany w UTC: przesunięcie strefowe z wartości jest uwzględniane, a wartość bez przesunięcia oznacza UTC, niezależnie od strefy hosta. Zdarzenie sukcesu bez tego pola nie zmienia płatności ani zamówienia — wpis Inbox dostaje status `Failed` i czeka na operatora.
+
 **Kolejna próba płatności.** Nieudana próba płatności zmienia jedynie status rekordu `Payment` na `Failed`. Zamówienie pozostaje w stanie `PendingPayment`, a klient może podjąć kolejną próbę przez `POST /orders/{orderId}/payments`, dopóki rezerwacja jest ważna. Kolejna próba tworzy nowy rekord `Payment` z nowym kluczem idempotencji. Jeżeli istnieje płatność `Pending`, endpoint zwraca jej adres, więc powtórzenie żądania nie tworzy drugiej płatności. Gwarantuje to filtrowany indeks unikalny (5.8).
 
 Ponowienie `POST /orders` z tym samym `Idempotency-Key` służy wyłącznie dokończeniu przerwanego żądania (8.1). Wznawia płatność `Pending` albo tworzy pierwszą, jeżeli żądanie zostało przerwane przed jej utworzeniem, ale nigdy nie tworzy nowej próby po nieudanej. Rozdzielenie tych operacji sprawia, że ponowienie żądania po utracie odpowiedzi nie może samo zainicjować kolejnego obciążenia klienta.
@@ -920,13 +922,14 @@ Historia zmian statusu zamówienia, tworzona w tej samej transakcji co zmiana st
 | -------------- | ------------ | -------------------------------------- |
 | Id             | Guid         | Identyfikator wpisu historii.          |
 | OrderId        | Guid         | Identyfikator zamówienia.              |
+| Sequence       | int          | `Order.Version` po zmianie; porządkuje historię. |
 | PreviousStatus | OrderStatus? | Poprzedni status.                      |
 | NewStatus      | OrderStatus  | Nowy status.                           |
 | ChangedAt      | DateTime     | Data zmiany statusu.                   |
 | Reason         | string?      | Przyczyna zmiany.                      |
 | TraceId        | string?      | Identyfikator śladu technicznego.      |
 
-Historia pozwala odtworzyć przebieg realizacji zamówienia i diagnozować nieoczekiwane przejścia stanów.
+Historia pozwala odtworzyć przebieg realizacji zamówienia i diagnozować nieoczekiwane przejścia stanów. Jest porządkowana po `Sequence`, a nie po `ChangedAt`: jedna transakcja może wykonać dwa przejścia (np. `Expired → Refunding`) z tym samym czasem.
 
 ### 5.11. Tabele infrastrukturalne
 
@@ -1149,6 +1152,7 @@ erDiagram
     OrderStatusHistory {
         Guid Id PK
         Guid OrderId FK
+        int Sequence
         string PreviousStatus
         string NewStatus
         DateTime ChangedAt
@@ -1687,7 +1691,7 @@ CQRS jest zrealizowany bez biblioteki mediatora: komendy i zapytania mają włas
 - Koszt dostawy to jedna stała opłata z konfiguracji (`DeliveryPricing`) zamiast cennika (założenie 16).
 - Pharmacy API i Payment Provider API są zastąpione implementacjami w pamięci (`FakePharmacyClient`, `FakePaymentClient`). Timeout wywołań jest zaimplementowany, ale retry z circuit breakerem (8.5) nie — byłby konfigurowany na `HttpClient` rzeczywistych adapterów.
 - Poza zakresem pozostają: wygaszanie rezerwacji (8.4), uzgadnianie stanu (8.6), zwroty płatności, dostawa, śledzenie kuriera i SignalR.
-- Płatność dokonana po wygaśnięciu rezerwacji (według czasu operatora) i zamówienie odrzucone przez aptekę przechodzą do `Refunding`, ale sam zwrot nie jest zaimplementowany — wymaga operatora. Przy odrzuceniu przez aptekę nie ma ponownej próby rezerwacji (8.3). Płatność dla zamówienia w innym stanie niż `PendingPayment` jest tylko logowana.
+- Płatność dokonana po wygaśnięciu rezerwacji (według czasu operatora w UTC; sukces bez `occurredAt` trafia do Inbox jako `Failed`) i zamówienie odrzucone przez aptekę przechodzą do `Refunding`, ale sam zwrot nie jest zaimplementowany — wymaga operatora. Przy odrzuceniu przez aptekę nie ma ponownej próby rezerwacji (8.3). Płatność dla zamówienia w innym stanie niż `PendingPayment` jest tylko logowana.
 - Nie ma rate limitingu ani limitów nieopłaconych zamówień (9.4), więc anonimowe `POST /orders` może zablokować stan magazynowy.
 - Nie ma alertów ani narzędzia dla operatora: wpisy `Failed` są widoczne w logach i w bazie, a ich ponowne przetworzenie wymaga ręcznej zmiany statusu.
 - Nowa próba płatności i potwierdzenie poprzedniej nie są serializowane. Pozostaje bardzo wąskie okno: inna próba musiałaby powstać i zostać opłacona pomiędzy odczytem płatności a zapisem nowej.

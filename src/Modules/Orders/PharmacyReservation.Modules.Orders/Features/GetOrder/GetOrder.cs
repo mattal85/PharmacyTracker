@@ -53,7 +53,7 @@ internal sealed class GetOrderHandler(DbContext dbContext, TimeProvider timeProv
                         .Select(i => new OrderItemDetails(i.ProductId, i.ProductName, i.UnitPrice, i.Quantity, i.UnitPrice * i.Quantity))
                         .ToList(),
                     o.StatusHistory
-                        .OrderBy(h => h.ChangedAt)
+                        .OrderBy(h => h.Sequence)
                         .Select(h => new OrderStatusChange(h.PreviousStatus, h.NewStatus, h.ChangedAt, h.Reason))
                         .ToList(),
                     o.CreatedAt,

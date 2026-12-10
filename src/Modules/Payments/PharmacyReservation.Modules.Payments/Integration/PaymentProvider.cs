@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 
 namespace PharmacyReservation.Modules.Payments.Integration;
@@ -31,6 +33,7 @@ public sealed record CreatePaymentRequest(Guid PaymentId, Guid OrderId, decimal 
 public sealed record CreatePaymentResult(string ExternalPaymentId, string PaymentUrl);
 
 /// <summary>Webhook body sent by the payment provider. <c>MerchantReference</c> is our payment id.</summary>
+/// <param name="OccurredAt">When the event happened at the provider; <c>default</c> if the field is missing.</param>
 public sealed record PaymentWebhookPayload(
     string EventId,
     string EventType,
@@ -38,7 +41,22 @@ public sealed record PaymentWebhookPayload(
     Guid MerchantReference,
     decimal Amount,
     string Currency,
-    DateTime OccurredAt);
+    [property: JsonConverter(typeof(UtcDateTimeOffsetConverter))] DateTimeOffset OccurredAt);
+
+/// <summary>
+/// ISO 8601 timestamps. A value without an offset is read as UTC; the default converter would assume the host's
+/// local time, so the same webhook would mean different moments on differently configured machines.
+/// </summary>
+public sealed class UtcDateTimeOffsetConverter : JsonConverter<DateTimeOffset>
+{
+    public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TryGetDateTimeOffset(out _)
+            ? DateTimeOffset.Parse(reader.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)
+            : throw new JsonException("Expected an ISO 8601 timestamp.");
+
+    public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value);
+}
 
 public static class PaymentWebhookEventTypes
 {
@@ -108,7 +126,7 @@ public sealed class FakePaymentClient(IOptions<PaymentsOptions> options, TimePro
             request.PaymentId,
             request.Amount,
             request.Currency,
-            timeProvider.GetUtcNow().UtcDateTime);
+            timeProvider.GetUtcNow());
 
         var json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
         return (json, WebhookSignature.Compute(json, options.Value.WebhookSecret));

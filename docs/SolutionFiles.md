@@ -149,6 +149,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `Migrations/20261210020310_AddOrderRequestHash.cs` (+ `.Designer.cs`) | Kolumna `Orders.RequestHash`. |
 | `Migrations/*_HardenConcurrency.cs` (+ `.Designer.cs`) | `Payments.RowVersion` oraz binarna kolacja `Orders.IdempotencyKey` i `WebhookInbox.ExternalEventId`. |
 | `Migrations/*_AddPaymentNeedsReview.cs` (+ `.Designer.cs`) | Kolumna `Payments.NeedsReview`. |
+| `Migrations/*_AddStatusHistorySequence.cs` (+ `.Designer.cs`) | Kolumna `OrderStatusHistory.Sequence` z uzupełnieniem istniejących wpisów. |
 | `Migrations/AppDbContextModelSnapshot.cs` | Bieżący model EF Core, generowany przez `dotnet-ef`. |
 
 ## Hosty
@@ -183,6 +184,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `RetryPaymentTests.cs` | `POST /orders/{id}/payments`: nowa próba po nieudanej, brak nowej płatności przy ponowieniu `POST /orders`, 404 bez tokenu, 409 dla opłaconego zamówienia. |
 | `GetOrderTests.cs` | `GET /orders/{id}`: dostęp z tokenem, bez tokenu i z cudzym tokenem. |
 | `FailurePathTests.cs` | Ścieżki błędów i współbieżności: sprzeczne zdarzenia płatności, awaria apteki przy `SubmitOrder`, wygasła rezerwacja i token, `[null]` w pozycjach, klucze różniące się wielkością liter, nieaktualna płatność, utrata blokady wpisu, anulowana płatność, płatność po wygaśnięciu rezerwacji, odrzucenie przez aptekę, cena z trzema miejscami po przecinku. |
+| `WebhookTimestampTests.cs` | Czas płatności z webhooka: różne zapisy strefy czasowej, brak czasu oraz kolejność historii przy spóźnionej płatności. |
 | `OrderConcurrencyTests.cs` | Równoległa zmiana statusu zamówienia — zapisuje się tylko pierwsza (konflikt `Order.Version`). |
 
 ## Pliki konfiguracyjne hostów

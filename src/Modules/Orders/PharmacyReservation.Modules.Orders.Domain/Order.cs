@@ -128,7 +128,7 @@ public sealed class Order
         order._items.AddRange(lines.Select(line => OrderItem.Create(id, line)));
         order.ItemsAmount = order._items.Sum(item => item.LineTotal);
         order.TotalAmount = order.ItemsAmount + deliveryFee;
-        order._statusHistory.Add(OrderStatusHistory.Create(id, null, OrderStatus.Reserving, now, "Order placed"));
+        order._statusHistory.Add(OrderStatusHistory.Create(id, order.Version, null, OrderStatus.Reserving, now, "Order placed"));
         return order;
     }
 
@@ -172,9 +172,9 @@ public sealed class Order
             throw new InvalidOrderStatusTransitionException(Id, Status, next);
         }
 
-        _statusHistory.Add(OrderStatusHistory.Create(Id, Status, next, now, reason));
+        Version++;
+        _statusHistory.Add(OrderStatusHistory.Create(Id, Version, Status, next, now, reason));
         Status = next;
         UpdatedAt = now;
-        Version++;
     }
 }

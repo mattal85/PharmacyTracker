@@ -85,6 +85,7 @@ public sealed class OrderTests
         Assert.Equal(
             [OrderStatus.Reserving, OrderStatus.PendingPayment, OrderStatus.Paid, OrderStatus.SubmittedToPharmacy],
             order.StatusHistory.Select(h => h.NewStatus));
+        Assert.Equal([0, 1, 2, 3], order.StatusHistory.Select(h => h.Sequence));
         Assert.Equal(TestData.Now.AddSeconds(3), order.UpdatedAt);
     }
 

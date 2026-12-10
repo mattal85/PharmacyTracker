@@ -50,16 +50,27 @@ public sealed class OrderStatusHistory
 
     public Guid Id { get; private set; }
     public Guid OrderId { get; private set; }
+
+    /// <summary>The order's <c>Version</c> after this change. Two changes may share a timestamp, never a sequence.</summary>
+    public int Sequence { get; private set; }
+
     public OrderStatus? PreviousStatus { get; private set; }
     public OrderStatus NewStatus { get; private set; }
     public DateTime ChangedAt { get; private set; }
     public string? Reason { get; private set; }
     public string? TraceId { get; private set; }
 
-    internal static OrderStatusHistory Create(Guid orderId, OrderStatus? previous, OrderStatus next, DateTime now, string? reason) => new()
+    internal static OrderStatusHistory Create(
+        Guid orderId,
+        int sequence,
+        OrderStatus? previous,
+        OrderStatus next,
+        DateTime now,
+        string? reason) => new()
     {
         Id = Guid.CreateVersion7(),
         OrderId = orderId,
+        Sequence = sequence,
         PreviousStatus = previous,
         NewStatus = next,
         ChangedAt = now,

@@ -77,8 +77,14 @@ internal sealed class ProcessPaymentWebhookHandler(
             switch (payload.EventType)
             {
                 case PaymentWebhookEventTypes.Succeeded:
+                    // The payment time decides between submitting and refunding; without it, do not guess.
+                    if (payload.OccurredAt == default)
+                    {
+                        return Error.Validation("Webhook.MissingTimestamp", $"Success of payment {payment.Id} has no occurredAt.");
+                    }
+
                     payment.MarkSucceeded(now);
-                    await orderPaymentEvents.PaymentSucceededAsync(payment.OrderId, payload.OccurredAt, cancellationToken);
+                    await orderPaymentEvents.PaymentSucceededAsync(payment.OrderId, payload.OccurredAt.UtcDateTime, cancellationToken);
                     break;
 
                 case PaymentWebhookEventTypes.Failed:
