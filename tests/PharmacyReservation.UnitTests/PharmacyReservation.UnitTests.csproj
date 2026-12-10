@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Modules\Orders\PharmacyReservation.Modules.Orders\PharmacyReservation.Modules.Orders.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Payments\PharmacyReservation.Modules.Payments\PharmacyReservation.Modules.Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Pharmacies\PharmacyReservation.Modules.Pharmacies\PharmacyReservation.Modules.Pharmacies.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Reservations\PharmacyReservation.Modules.Reservations\PharmacyReservation.Modules.Reservations.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Public API of the Payments module. Other modules reference only this project. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\PharmacyReservation.SharedKernel\PharmacyReservation.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

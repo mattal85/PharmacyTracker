@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Composition root shared by the API and Worker hosts: both register the same modules. -->
+
+  <PropertyGroup>
+    <UseAspNetCore>true</UseAspNetCore>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Persistence\PharmacyReservation.Persistence\PharmacyReservation.Persistence.csproj" />
+  </ItemGroup>
+
+</Project>

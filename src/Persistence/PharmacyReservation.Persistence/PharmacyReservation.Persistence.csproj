@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Owns the database as a whole: the EF Core context, cross-module foreign keys and migrations.
+    Each module configures only its own tables; this project combines them into one schema.
+  -->
+
+  <PropertyGroup>
+    <UseAspNetCore>true</UseAspNetCore>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\BuildingBlocks\PharmacyReservation.BuildingBlocks\PharmacyReservation.BuildingBlocks.csproj" />
+    <ProjectReference Include="..\..\Modules\Orders\PharmacyReservation.Modules.Orders\PharmacyReservation.Modules.Orders.csproj" />
+    <ProjectReference Include="..\..\Modules\Payments\PharmacyReservation.Modules.Payments\PharmacyReservation.Modules.Payments.csproj" />
+    <ProjectReference Include="..\..\Modules\Pharmacies\PharmacyReservation.Modules.Pharmacies\PharmacyReservation.Modules.Pharmacies.csproj" />
+    <ProjectReference Include="..\..\Modules\Reservations\PharmacyReservation.Modules.Reservations\PharmacyReservation.Modules.Reservations.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Dependency-free types shared by domain models, module contracts and infrastructure. -->
+
+</Project>

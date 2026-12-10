@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Order aggregate and its state machine. No infrastructure dependencies. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\PharmacyReservation.SharedKernel\PharmacyReservation.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

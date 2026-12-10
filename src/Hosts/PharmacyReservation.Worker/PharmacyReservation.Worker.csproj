@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!-- Background host: processes WebhookInbox and Outbox entries (DesignDoc 3.1, Background Worker). -->
+
+  <PropertyGroup>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+    <DockerfileContext>..\..\..</DockerfileContext>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PharmacyReservation.Hosting\PharmacyReservation.Hosting.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,158 @@
+namespace PharmacyReservation.Modules.Orders.Domain;
+
+/// <summary>Order states (DesignDoc 4.11).</summary>
+public enum OrderStatus
+{
+    Reserving,
+    PendingPayment,
+    Paid,
+    SubmittedToPharmacy,
+    ReadyForPickup,
+    InDelivery,
+    Delivered,
+    Canceled,
+    Expired,
+    Refunding,
+    Refunded,
+}
+
+/// <summary>Product snapshot taken from the pharmacy when the order is placed.</summary>
+public sealed record OrderLine(string ProductId, string ProductName, decimal UnitPrice, decimal VatRate, int Quantity);
+
+public sealed class InvalidOrderStatusTransitionException(Guid orderId, OrderStatus from, OrderStatus to)
+    : InvalidOperationException($"Order {orderId} cannot change status from {from} to {to}.")
+{
+    public OrderStatus From { get; } = from;
+    public OrderStatus To { get; } = to;
+}
+
+/// <summary>
+/// Order aggregate. Every status change goes through <see cref="TransitionTo"/>, which enforces the state machine,
+/// writes <see cref="OrderStatusHistory"/> and bumps <see cref="Version"/> (optimistic concurrency).
+/// </summary>
+public sealed class Order
+{
+    private static readonly Dictionary<OrderStatus, OrderStatus[]> AllowedTransitions = new()
+    {
+        [OrderStatus.Reserving] = [OrderStatus.PendingPayment, OrderStatus.Canceled],
+        [OrderStatus.PendingPayment] = [OrderStatus.Paid, OrderStatus.Expired, OrderStatus.Canceled],
+        [OrderStatus.Paid] = [OrderStatus.SubmittedToPharmacy, OrderStatus.Refunding],
+        [OrderStatus.SubmittedToPharmacy] = [OrderStatus.ReadyForPickup, OrderStatus.Refunding],
+        [OrderStatus.ReadyForPickup] = [OrderStatus.InDelivery, OrderStatus.Refunding],
+        [OrderStatus.InDelivery] = [OrderStatus.Delivered, OrderStatus.Refunding],
+        [OrderStatus.Expired] = [OrderStatus.Refunding],
+        [OrderStatus.Refunding] = [OrderStatus.Refunded],
+        [OrderStatus.Delivered] = [],
+        [OrderStatus.Canceled] = [],
+        [OrderStatus.Refunded] = [],
+    };
+
+    private readonly List<OrderItem> _items = [];
+    private readonly List<OrderStatusHistory> _statusHistory = [];
+
+    private Order()
+    {
+    }
+
+    public Guid Id { get; private set; }
+    public Guid PharmacyId { get; private set; }
+    public Guid? CustomerId { get; private set; }
+    public OrderStatus Status { get; private set; }
+    public decimal ItemsAmount { get; private set; }
+    public decimal DeliveryFee { get; private set; }
+    public decimal TotalAmount { get; private set; }
+    public string Currency { get; private set; } = null!;
+    public string IdempotencyKey { get; private set; } = null!;
+
+    /// <summary>Hash of the request that created the order; detects a reused idempotency key (DesignDoc 4.2).</summary>
+    public string RequestHash { get; private set; } = null!;
+
+    public string TrackingTokenHash { get; private set; } = null!;
+    public DateTime TrackingTokenExpiresAt { get; private set; }
+    public string? CancellationReason { get; private set; }
+    public int Version { get; private set; }
+    public DateTime CreatedAt { get; private set; }
+    public DateTime UpdatedAt { get; private set; }
+    public OrderPersonalData PersonalData { get; private set; } = null!;
+    public IReadOnlyList<OrderItem> Items => _items;
+    public IReadOnlyList<OrderStatusHistory> StatusHistory => _statusHistory;
+
+    public static Order Create(
+        Guid id,
+        Guid pharmacyId,
+        Guid? customerId,
+        string idempotencyKey,
+        string requestHash,
+        IReadOnlyList<OrderLine> lines,
+        decimal deliveryFee,
+        string currency,
+        OrderPersonalData personalData,
+        string trackingTokenHash,
+        DateTime trackingTokenExpiresAt,
+        DateTime now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestHash);
+        ArgumentException.ThrowIfNullOrWhiteSpace(currency);
+        ArgumentException.ThrowIfNullOrWhiteSpace(trackingTokenHash);
+        ArgumentNullException.ThrowIfNull(personalData);
+        ArgumentOutOfRangeException.ThrowIfNegative(deliveryFee);
+        if (lines.Count == 0)
+        {
+            throw new ArgumentException("An order must contain at least one item.", nameof(lines));
+        }
+
+        var order = new Order
+        {
+            Id = id,
+            PharmacyId = pharmacyId,
+            CustomerId = customerId,
+            Status = OrderStatus.Reserving,
+            DeliveryFee = deliveryFee,
+            Currency = currency,
+            IdempotencyKey = idempotencyKey,
+            RequestHash = requestHash,
+            TrackingTokenHash = trackingTokenHash,
+            TrackingTokenExpiresAt = trackingTokenExpiresAt,
+            PersonalData = personalData,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        order._items.AddRange(lines.Select(line => OrderItem.Create(id, line)));
+        order.ItemsAmount = order._items.Sum(item => item.LineTotal);
+        order.TotalAmount = order.ItemsAmount + deliveryFee;
+        order._statusHistory.Add(OrderStatusHistory.Create(id, null, OrderStatus.Reserving, now, "Order placed"));
+        return order;
+    }
+
+    public bool CanTransitionTo(OrderStatus next) => AllowedTransitions[Status].Contains(next);
+
+    public void MarkReserved(DateTime now) =>
+        TransitionTo(OrderStatus.PendingPayment, now, "Items reserved in pharmacy");
+
+    public void MarkPaid(DateTime now) =>
+        TransitionTo(OrderStatus.Paid, now, "Payment confirmed by provider");
+
+    public void MarkSubmittedToPharmacy(DateTime now) =>
+        TransitionTo(OrderStatus.SubmittedToPharmacy, now, "Order accepted by pharmacy");
+
+    public void Cancel(string reason, DateTime now)
+    {
+        TransitionTo(OrderStatus.Canceled, now, reason);
+        CancellationReason = reason;
+    }
+
+    private void TransitionTo(OrderStatus next, DateTime now, string reason)
+    {
+        if (!CanTransitionTo(next))
+        {
+            throw new InvalidOrderStatusTransitionException(Id, Status, next);
+        }
+
+        _statusHistory.Add(OrderStatusHistory.Create(Id, Status, next, now, reason));
+        Status = next;
+        UpdatedAt = now;
+        Version++;
+    }
+}

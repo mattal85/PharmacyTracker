@@ -1,3 +1,52 @@
 <Solution>
-  <Project Path="PharmacyReservation/PharmacyReservation.csproj" />
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+    <File Path="Directory.Packages.props" />
+    <File Path="docker-compose.yml" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/DesignDoc.md" />
+    <File Path="docs/ImplementationPlan.md" />
+  </Folder>
+  <Folder Name="/src/" />
+  <Folder Name="/src/BuildingBlocks/">
+    <Project Path="src/BuildingBlocks/PharmacyReservation.BuildingBlocks/PharmacyReservation.BuildingBlocks.csproj" />
+    <Project Path="src/BuildingBlocks/PharmacyReservation.SharedKernel/PharmacyReservation.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/src/Hosts/">
+    <Project Path="src/Hosts/PharmacyReservation.Api/PharmacyReservation.Api.csproj" />
+    <Project Path="src/Hosts/PharmacyReservation.Hosting/PharmacyReservation.Hosting.csproj" />
+    <Project Path="src/Hosts/PharmacyReservation.Worker/PharmacyReservation.Worker.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/" />
+  <Folder Name="/src/Modules/Orders/">
+    <Project Path="src/Modules/Orders/PharmacyReservation.Modules.Orders.Contracts/PharmacyReservation.Modules.Orders.Contracts.csproj" />
+    <Project Path="src/Modules/Orders/PharmacyReservation.Modules.Orders.Domain/PharmacyReservation.Modules.Orders.Domain.csproj" />
+    <Project Path="src/Modules/Orders/PharmacyReservation.Modules.Orders/PharmacyReservation.Modules.Orders.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Payments/">
+    <Project Path="src/Modules/Payments/PharmacyReservation.Modules.Payments.Contracts/PharmacyReservation.Modules.Payments.Contracts.csproj" />
+    <Project Path="src/Modules/Payments/PharmacyReservation.Modules.Payments.Domain/PharmacyReservation.Modules.Payments.Domain.csproj" />
+    <Project Path="src/Modules/Payments/PharmacyReservation.Modules.Payments/PharmacyReservation.Modules.Payments.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Pharmacies/">
+    <Project Path="src/Modules/Pharmacies/PharmacyReservation.Modules.Pharmacies.Contracts/PharmacyReservation.Modules.Pharmacies.Contracts.csproj" />
+    <Project Path="src/Modules/Pharmacies/PharmacyReservation.Modules.Pharmacies.Domain/PharmacyReservation.Modules.Pharmacies.Domain.csproj" />
+    <Project Path="src/Modules/Pharmacies/PharmacyReservation.Modules.Pharmacies/PharmacyReservation.Modules.Pharmacies.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/Reservations/">
+    <Project Path="src/Modules/Reservations/PharmacyReservation.Modules.Reservations.Contracts/PharmacyReservation.Modules.Reservations.Contracts.csproj" />
+    <Project Path="src/Modules/Reservations/PharmacyReservation.Modules.Reservations.Domain/PharmacyReservation.Modules.Reservations.Domain.csproj" />
+    <Project Path="src/Modules/Reservations/PharmacyReservation.Modules.Reservations/PharmacyReservation.Modules.Reservations.csproj" />
+  </Folder>
+  <Folder Name="/src/Persistence/">
+    <Project Path="src/Persistence/PharmacyReservation.Persistence/PharmacyReservation.Persistence.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PharmacyReservation.IntegrationTests/PharmacyReservation.IntegrationTests.csproj" />
+    <Project Path="tests/PharmacyReservation.UnitTests/PharmacyReservation.UnitTests.csproj" />
+  </Folder>
 </Solution>

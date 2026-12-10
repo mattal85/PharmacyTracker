@@ -1,0 +1,80 @@
+@baseUrl = http://localhost:5230
+@pharmacyId = 0f8fad5b-d9cb-469f-a165-70867728950e
+
+### 1. Place an order (repeat with the same Idempotency-Key to see idempotency: 200 + same order)
+# @name placeOrder
+POST {{baseUrl}}/orders
+Content-Type: application/json
+Idempotency-Key: demo-order-001
+
+{
+  "pharmacyId": "{{pharmacyId}}",
+  "items": [
+    { "productId": "APAP-500-24", "quantity": 2 },
+    { "productId": "IBUPROM-200-10", "quantity": 1 }
+  ],
+  "buyer": {
+    "firstName": "Jan",
+    "lastName": "Kowalski",
+    "email": "jan.kowalski@example.com",
+    "phoneNumber": "+48500100200"
+  },
+  "recipient": {
+    "firstName": "Anna",
+    "lastName": "Kowalska",
+    "phoneNumber": "+48500100300",
+    "address": {
+      "street": "Polna",
+      "buildingNumber": "5",
+      "apartmentNumber": "12",
+      "postalCode": "00-950",
+      "city": "Warszawa",
+      "countryCode": "PL"
+    },
+    "deliveryInstructions": "Domofon 12"
+  }
+}
+
+### 2. Simulate the payment provider: paste the last segment of paymentUrl (e.g. PAY-73C388B69D27)
+POST {{baseUrl}}/dev/payments/PAY-REPLACE-ME/complete
+
+### 3. Check the order status (Paid -> SubmittedToPharmacy)
+GET {{baseUrl}}/orders/{{placeOrder.response.body.$.orderId}}
+X-Tracking-Token: {{placeOrder.response.body.$.trackingToken}}
+
+### 4. New payment attempt after a failed one (while the order is PendingPayment; 409 otherwise)
+POST {{baseUrl}}/orders/{{placeOrder.response.body.$.orderId}}/payments
+X-Tracking-Token: {{placeOrder.response.body.$.trackingToken}}
+
+### Out of stock product -> order Canceled
+POST {{baseUrl}}/orders
+Content-Type: application/json
+Idempotency-Key: demo-order-out-of-stock
+
+{
+  "pharmacyId": "{{pharmacyId}}",
+  "items": [ { "productId": "DEMO-OUT-OF-STOCK", "quantity": 1 } ],
+  "buyer": { "firstName": "Jan", "lastName": "Kowalski", "email": "jan.kowalski@example.com", "phoneNumber": "+48500100200" },
+  "recipient": {
+    "firstName": "Jan", "lastName": "Kowalski", "phoneNumber": "+48500100200",
+    "address": { "street": "Polna", "buildingNumber": "5", "postalCode": "00-950", "city": "Warszawa", "countryCode": "PL" }
+  }
+}
+
+### Validation error -> 400
+POST {{baseUrl}}/orders
+Content-Type: application/json
+Idempotency-Key: demo-order-invalid
+
+{
+  "pharmacyId": "{{pharmacyId}}",
+  "items": [],
+  "buyer": { "firstName": "Jan", "lastName": "Kowalski", "email": "not-an-email", "phoneNumber": "+48500100200" }
+}
+
+### Webhook with an invalid signature -> 401
+POST {{baseUrl}}/webhooks/payments
+Content-Type: application/json
+X-Signature: sha256=0000
+
+{ "eventId": "EVT-FORGED", "eventType": "payment.succeeded" }

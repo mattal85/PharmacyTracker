@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <UseAspNetCore>true</UseAspNetCore>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\PharmacyReservation.BuildingBlocks\PharmacyReservation.BuildingBlocks.csproj" />
+    <ProjectReference Include="..\PharmacyReservation.Modules.Pharmacies.Domain\PharmacyReservation.Modules.Pharmacies.Domain.csproj" />
+    <ProjectReference Include="..\PharmacyReservation.Modules.Pharmacies.Contracts\PharmacyReservation.Modules.Pharmacies.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

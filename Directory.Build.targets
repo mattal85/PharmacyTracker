@@ -1,0 +1,18 @@
+<Project>
+
+  <!--
+    Class libraries that contain ASP.NET Core / hosting code set <UseAspNetCore>true</UseAspNetCore>.
+    They get the shared framework and the same implicit usings as a Web SDK project.
+  -->
+  <ItemGroup Condition="'$(UseAspNetCore)' == 'true'">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+</Project>
