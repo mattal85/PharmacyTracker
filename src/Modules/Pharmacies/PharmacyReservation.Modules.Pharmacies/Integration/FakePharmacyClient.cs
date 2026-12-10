@@ -11,6 +11,9 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
 {
     public const string Currency = "PLN";
     public const string OutOfStockProductId = "DEMO-OUT-OF-STOCK";
+
+    /// <summary>Priced with three decimals, which the order must refuse.</summary>
+    public const string InvalidPriceProductId = "DEMO-BAD-PRICE";
     public static readonly TimeSpan ReservationLifetime = TimeSpan.FromMinutes(15);
 
     private readonly Lock _lock = new();
@@ -19,6 +22,7 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
         ["APAP-500-24"] = new("Apap 500 mg, 24 tabletki", 12.99m, 0.08m, 1_000),
         ["IBUPROM-200-10"] = new("Ibuprom 200 mg, 10 tabletek", 9.49m, 0.08m, 1_000),
         ["RUTINOSCORBIN-150"] = new("Rutinoscorbin, 150 tabletek", 15.99m, 0.08m, 1_000),
+        [InvalidPriceProductId] = new("Invalid price (demo)", 12.995m, 0.08m, 10),
         [OutOfStockProductId] = new("Produkt niedostępny (demo)", 5.00m, 0.23m, 0),
     };
     private readonly Dictionary<string, ReserveItemsResult> _reservations = [];
@@ -28,6 +32,9 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
 
     /// <summary>Number of next <see cref="SubmitOrderAsync"/> calls that fail with a network error.</summary>
     public int SimulatedSubmitFailures { get; set; }
+
+    /// <summary>When set, <see cref="SubmitOrderAsync"/> refuses the order with this reason.</summary>
+    public string? SimulatedSubmitRejection { get; set; }
 
     public int GetStock(string productId)
     {
@@ -91,7 +98,9 @@ public sealed class FakePharmacyClient(TimeProvider timeProvider) : IPharmacyCli
 
             if (!_submittedOrders.TryGetValue(idempotencyKey, out var result))
             {
-                result = new SubmitOrderResult($"PHO-{Guid.NewGuid():N}"[..16]);
+                result = SimulatedSubmitRejection is { } reason
+                    ? SubmitOrderResult.Rejected(reason)
+                    : SubmitOrderResult.Accepted($"PHO-{Guid.NewGuid():N}"[..16]);
                 _submittedOrders[idempotencyKey] = result;
             }
 

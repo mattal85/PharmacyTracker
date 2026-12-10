@@ -99,7 +99,10 @@ public sealed class Order
         ArgumentException.ThrowIfNullOrWhiteSpace(currency);
         ArgumentException.ThrowIfNullOrWhiteSpace(trackingTokenHash);
         ArgumentNullException.ThrowIfNull(personalData);
-        ArgumentOutOfRangeException.ThrowIfNegative(deliveryFee);
+        if (!IsValidAmount(deliveryFee) || !lines.All(line => IsValidAmount(line.UnitPrice)))
+        {
+            throw new ArgumentException("Prices must be non-negative with at most two decimal places.", nameof(lines));
+        }
         if (lines.Count == 0)
         {
             throw new ArgumentException("An order must contain at least one item.", nameof(lines));
@@ -140,7 +143,17 @@ public sealed class Order
     public void MarkSubmittedToPharmacy(DateTime now) =>
         TransitionTo(OrderStatus.SubmittedToPharmacy, now, "Order accepted by pharmacy");
 
-    public void Cancel(string reason, DateTime now)
+    public void Cancel(string reason, DateTime now) => Close(OrderStatus.Canceled, reason, now);
+
+    public void Expire(string reason, DateTime now) => Close(OrderStatus.Expired, reason, now);
+
+    /// <summary>The money has to go back to the customer.</summary>
+    public void StartRefund(string reason, DateTime now) => Close(OrderStatus.Refunding, reason, now);
+
+    /// <summary>Amounts are stored with two decimals; anything finer would be silently rounded by the database.</summary>
+    public static bool IsValidAmount(decimal amount) => amount >= 0 && decimal.Round(amount, 2) == amount;
+
+    private void Close(OrderStatus status, string reason, DateTime now)
     {
         // The reason may come from a pharmacy; an over-long text must not make the save fail.
         if (reason.Length > MaxReasonLength)
@@ -148,7 +161,7 @@ public sealed class Order
             reason = reason[..MaxReasonLength];
         }
 
-        TransitionTo(OrderStatus.Canceled, now, reason);
+        TransitionTo(status, now, reason);
         CancellationReason = reason;
     }
 

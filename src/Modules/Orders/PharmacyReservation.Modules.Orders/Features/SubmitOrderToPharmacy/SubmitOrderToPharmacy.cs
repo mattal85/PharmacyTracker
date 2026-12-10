@@ -21,7 +21,8 @@ internal sealed class SubmitOrderToPharmacyHandler(
     DbContext dbContext,
     IReservationService reservations,
     IPharmacyGateway pharmacies,
-    TimeProvider timeProvider) : ICommandHandler<SubmitOrderToPharmacyCommand, Unit>
+    TimeProvider timeProvider,
+    ILogger<SubmitOrderToPharmacyHandler> logger) : ICommandHandler<SubmitOrderToPharmacyCommand, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(SubmitOrderToPharmacyCommand command, CancellationToken cancellationToken)
     {
@@ -39,7 +40,7 @@ internal sealed class SubmitOrderToPharmacyHandler(
             }
 
             // A transient failure throws, so the Outbox processor retries with the same idempotency key.
-            await pharmacies.SubmitOrderAsync(
+            var submission = await pharmacies.SubmitOrderAsync(
                 order.PharmacyId,
                 order.Id,
                 externalReservationId,
@@ -47,8 +48,17 @@ internal sealed class SubmitOrderToPharmacyHandler(
                 cancellationToken);
 
             var now = timeProvider.GetUtcNow().UtcDateTime;
-            await reservations.MarkConsumedAsync(order.Id, cancellationToken);
-            order.MarkSubmittedToPharmacy(now);
+            if (submission.IsAccepted)
+            {
+                await reservations.MarkConsumedAsync(order.Id, cancellationToken);
+                order.MarkSubmittedToPharmacy(now);
+            }
+            else
+            {
+                // A final refusal: retrying would not change it, the customer gets the money back.
+                order.StartRefund($"Pharmacy rejected the order: {submission.RejectionReason}", now);
+                logger.LogError("Order {OrderId} was rejected by the pharmacy and needs a refund", order.Id);
+            }
         }
 
         message.MarkProcessed(timeProvider.GetUtcNow().UtcDateTime);

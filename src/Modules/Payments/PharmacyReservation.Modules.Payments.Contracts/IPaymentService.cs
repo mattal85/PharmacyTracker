@@ -1,4 +1,4 @@
-﻿namespace PharmacyReservation.Modules.Payments.Contracts;
+namespace PharmacyReservation.Modules.Payments.Contracts;
 
 /// <summary>Contract of the Payments module.</summary>
 public interface IPaymentService
@@ -24,11 +24,14 @@ public enum PaymentInitiationOutcome
     /// <summary>The provider did not answer in time; the same request can be retried.</summary>
     ProviderUnavailable,
 
-    /// <summary>Only failed attempts exist; a new one requires <c>POST /orders/{id}/payments</c>.</summary>
+    /// <summary>Only failed or canceled attempts exist; a new one requires <c>POST /orders/{id}/payments</c>.</summary>
     PreviousAttemptFailed,
 
     /// <summary>A payment of the order has already succeeded; no new one is created.</summary>
     AlreadyPaid,
+
+    /// <summary>An earlier attempt has contradictory provider events; an operator has to resolve it first.</summary>
+    UnderReview,
 }
 
 public sealed record PaymentInitiationResult(PaymentInitiationOutcome Outcome, string? PaymentUrl = null);

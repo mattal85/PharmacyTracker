@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text.Json;
 using PharmacyReservation.SharedKernel.Cqrs;
 using PharmacyReservation.Modules.Orders.Domain;
@@ -32,7 +32,7 @@ public sealed record PlaceOrderCommand(
 public sealed record PlaceOrderLine(string ProductId, int Quantity);
 
 /// <param name="IsNew">False when the request was a retry with an already used idempotency key.</param>
-/// <param name="PaymentFailed">True when the only payment attempts failed; a new one needs <c>POST /orders/{id}/payments</c>.</param>
+/// <param name="PaymentState">What the client can do about the payment; null unless the order is <c>PendingPayment</c>.</param>
 public sealed record PlaceOrderResult(
     Guid OrderId,
     OrderStatus Status,
@@ -42,5 +42,25 @@ public sealed record PlaceOrderResult(
     string TrackingToken,
     string? CancellationReason,
     bool IsNew,
-    bool PaymentFailed = false,
-    bool ReservationExpired = false);
+    PaymentState? PaymentState);
+
+public enum PaymentState
+{
+    /// <summary>Redirect the customer to <c>PaymentUrl</c>.</summary>
+    Ready,
+
+    /// <summary>Send the same <c>POST /orders</c> again.</summary>
+    ProviderUnavailable,
+
+    /// <summary>Start a new attempt with <c>POST /orders/{id}/payments</c>.</summary>
+    PreviousAttemptFailed,
+
+    /// <summary>Place a new order.</summary>
+    ReservationExpired,
+
+    /// <summary>The payment is confirmed; follow the order status.</summary>
+    AlreadyPaid,
+
+    /// <summary>An operator is checking an earlier payment; do not pay again.</summary>
+    UnderReview,
+}

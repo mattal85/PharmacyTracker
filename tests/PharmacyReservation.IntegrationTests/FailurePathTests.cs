@@ -4,8 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using PharmacyReservation.BuildingBlocks.Messaging;
 using PharmacyReservation.Modules.Orders.Domain;
 using PharmacyReservation.Modules.Orders.Features.PlaceOrder;
+using PharmacyReservation.Modules.Orders.Features.RetryPayment;
 using PharmacyReservation.Modules.Payments.Domain;
 using PharmacyReservation.Modules.Payments.Integration;
+using PharmacyReservation.Modules.Pharmacies.Integration;
 using PharmacyReservation.Persistence;
 
 namespace PharmacyReservation.IntegrationTests;
@@ -29,6 +31,11 @@ public sealed class FailurePathTests(ApiFactory factory)
 
         var inbox = await factory.WaitForInboxStatusAsync(succeeded.EventId, ProcessingStatus.Failed);
         Assert.StartsWith("Payment.SucceededAfterFailure", inbox.LastError);
+
+        // The customer must not be charged again before an operator has looked.
+        var retry = await RetryPaymentAsync(order);
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Contains("Payment.UnderReview", await retry.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -69,13 +76,11 @@ public sealed class FailurePathTests(ApiFactory factory)
         await factory.QueryAsync(db => db.Reservations.Where(r => r.OrderId == order.OrderId)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.ExpiresAt, DateTime.UtcNow.AddMinutes(-1))));
 
-        var request = new HttpRequestMessage(HttpMethod.Post, $"/orders/{order.OrderId}/payments");
-        request.Headers.Add("X-Tracking-Token", order.TrackingToken);
-        var retry = await _client.SendAsync(request, TestContext.Current.CancellationToken);
+        var retry = await RetryPaymentAsync(order);
         var placeRetry = await ApiFactory.ReadAsync<PlaceOrderResponse>(await factory.PlaceOrderAsync(_client, key));
 
         Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
-        Assert.True(placeRetry.ReservationExpired);
+        Assert.Equal(PaymentState.ReservationExpired, placeRetry.PaymentState);
         Assert.Null(placeRetry.PaymentUrl);
     }
 
@@ -164,5 +169,75 @@ public sealed class FailurePathTests(ApiFactory factory)
 
         staleCopy.MarkProcessed(DateTime.UtcNow);
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => slowDb.SaveChangesAsync(cancellationToken));
+    }
+
+    [Fact]
+    public async Task CanceledPayment_ClosesTheAttempt_SoTheCustomerCanPayAgain()
+    {
+        var order = await factory.PlaceValidOrderAsync(_client);
+        var payment = await factory.GetPaymentAsync(order.OrderId);
+        var canceled = ApiFactory.SucceededWebhook(payment) with { EventType = PaymentWebhookEventTypes.Canceled };
+
+        await ApiFactory.SendPaymentWebhookAsync(_client, canceled);
+
+        await factory.WaitForInboxStatusAsync(canceled.EventId, ProcessingStatus.Processed);
+        Assert.Equal(PaymentStatus.Canceled, (await factory.GetPaymentAsync(order.OrderId)).Status);
+        var retry = await ApiFactory.ReadAsync<RetryPaymentResult>(await RetryPaymentAsync(order));
+        Assert.NotEqual(order.PaymentUrl, retry.PaymentUrl);
+    }
+
+    [Fact]
+    public async Task PaymentAfterReservationExpired_IsRefundedInsteadOfSubmitted()
+    {
+        var order = await factory.PlaceValidOrderAsync(_client);
+        var payment = await factory.GetPaymentAsync(order.OrderId);
+        var webhook = ApiFactory.SucceededWebhook(payment) with { OccurredAt = DateTime.UtcNow.AddHours(1) };
+
+        await ApiFactory.SendPaymentWebhookAsync(_client, webhook);
+
+        var details = await ApiFactory.WaitForStatusAsync(_client, order, OrderStatus.Refunding);
+        Assert.DoesNotContain(details.StatusHistory, h => h.To is OrderStatus.Paid or OrderStatus.SubmittedToPharmacy);
+        Assert.Equal(PaymentStatus.Succeeded, (await factory.GetPaymentAsync(order.OrderId)).Status);
+    }
+
+    [Fact]
+    public async Task OrderRejectedByPharmacy_IsRefundedWithoutRetries()
+    {
+        var order = await factory.PlaceValidOrderAsync(_client);
+        var payment = await factory.GetPaymentAsync(order.OrderId);
+
+        factory.Pharmacy.SimulatedSubmitRejection = "Reservation no longer exists";
+        try
+        {
+            await ApiFactory.SendPaymentWebhookAsync(_client, ApiFactory.SucceededWebhook(payment));
+            var details = await ApiFactory.WaitForStatusAsync(_client, order, OrderStatus.Refunding);
+            Assert.Contains("Reservation no longer exists", details.CancellationReason);
+        }
+        finally
+        {
+            factory.Pharmacy.SimulatedSubmitRejection = null;
+        }
+
+        var outbox = await factory.QueryAsync(db => db.OutboxMessages.AsNoTracking().SingleAsync(m => m.AggregateId == order.OrderId));
+        Assert.Equal(ProcessingStatus.Processed, outbox.Status);
+        Assert.Equal(0, outbox.RetryCount);
+    }
+
+    [Fact]
+    public async Task PriceWithThreeDecimals_IsRefusedBeforeAnOrderExists()
+    {
+        var key = ApiFactory.NewKey();
+
+        var response = await factory.PlaceOrderAsync(_client, key, FakePharmacyClient.InvalidPriceProductId, 1);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.False(await factory.QueryAsync(db => db.Orders.AnyAsync(o => o.IdempotencyKey == key)));
+    }
+
+    private Task<HttpResponseMessage> RetryPaymentAsync(PlaceOrderResponse order)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/orders/{order.OrderId}/payments");
+        request.Headers.Add("X-Tracking-Token", order.TrackingToken);
+        return _client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 }

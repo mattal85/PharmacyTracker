@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using PharmacyReservation.BuildingBlocks.Messaging;
 using PharmacyReservation.Modules.Orders.Domain;
@@ -24,7 +24,7 @@ public sealed class RetryPaymentTests(ApiFactory factory)
         // A retried POST /orders only finishes an interrupted request: no new payment.
         var placeRetry = await ApiFactory.ReadAsync<PlaceOrderResponse>(await factory.PlaceOrderAsync(_client, key));
         Assert.Equal(OrderStatus.PendingPayment, placeRetry.Status);
-        Assert.True(placeRetry.PaymentFailed);
+        Assert.Equal(PaymentState.PreviousAttemptFailed, placeRetry.PaymentState);
         Assert.Null(placeRetry.PaymentUrl);
         Assert.Equal(1, await CountPaymentsAsync(order.OrderId));
 

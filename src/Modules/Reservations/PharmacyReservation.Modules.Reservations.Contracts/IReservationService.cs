@@ -15,8 +15,8 @@ public interface IReservationService
         IReadOnlyList<ReservationLine> lines,
         CancellationToken cancellationToken);
 
-    /// <summary>True while the order's reservation is confirmed and not past its expiry time.</summary>
-    Task<bool> IsActiveAsync(Guid orderId, CancellationToken cancellationToken);
+    /// <summary>True when the order's reservation is confirmed and had not expired at the given moment.</summary>
+    Task<bool> IsActiveAsync(Guid orderId, DateTime at, CancellationToken cancellationToken);
 
     Task<string?> GetConfirmedExternalReservationIdAsync(Guid orderId, CancellationToken cancellationToken);
 

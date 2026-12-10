@@ -19,6 +19,9 @@ public sealed class MessagingOptions
     public int MaxRetries { get; set; } = 50;
 
     public TimeSpan LockDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Entries processed in parallel per processor, so slow ones do not hold up the rest.</summary>
+    public int Concurrency { get; set; } = 4;
 }
 
 /// <summary>
@@ -48,7 +51,11 @@ internal abstract class MessageProcessor<TMessage>(
 
     protected abstract string GetHandlerKey(TMessage message);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Enumerable.Range(0, Math.Max(1, _options.Concurrency)).Select(_ => PollAsync(stoppingToken)));
+
+    // Each loop claims and processes one entry at a time, in its own DI scope.
+    private async Task PollAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(_options.PollingInterval, timeProvider);
 

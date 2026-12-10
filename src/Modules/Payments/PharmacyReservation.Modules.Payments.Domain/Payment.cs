@@ -34,7 +34,26 @@ public sealed class Payment
     public DateTime CreatedAt { get; private set; }
     public DateTime UpdatedAt { get; private set; }
 
+    /// <summary>
+    /// The provider's events contradict each other, so we do not know whether the money was taken.
+    /// While set, the order gets no further payment attempts (DesignDoc 5.8).
+    /// </summary>
+    public bool NeedsReview { get; private set; }
+
     public bool IsFinal => Status != PaymentStatus.Pending;
+
+    public void FlagForReview(DateTime now)
+    {
+        NeedsReview = true;
+        UpdatedAt = now;
+    }
+
+    public void MarkCanceled(DateTime now)
+    {
+        EnsurePending();
+        Status = PaymentStatus.Canceled;
+        UpdatedAt = now;
+    }
 
     public static Payment Create(Guid orderId, decimal amount, string currency, DateTime now)
     {

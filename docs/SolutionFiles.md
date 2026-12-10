@@ -148,6 +148,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `Migrations/20261209041500_InitialCreate.cs` (+ `.Designer.cs`) | Migracja początkowa — cały schemat bazy. |
 | `Migrations/20261210020310_AddOrderRequestHash.cs` (+ `.Designer.cs`) | Kolumna `Orders.RequestHash`. |
 | `Migrations/*_HardenConcurrency.cs` (+ `.Designer.cs`) | `Payments.RowVersion` oraz binarna kolacja `Orders.IdempotencyKey` i `WebhookInbox.ExternalEventId`. |
+| `Migrations/*_AddPaymentNeedsReview.cs` (+ `.Designer.cs`) | Kolumna `Payments.NeedsReview`. |
 | `Migrations/AppDbContextModelSnapshot.cs` | Bieżący model EF Core, generowany przez `dotnet-ef`. |
 
 ## Hosty
@@ -169,6 +170,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `InfrastructureTests.cs` | `FakePharmacyClientTests` (atomowość i idempotencja rezerwacji) oraz `ProcessableMessageTests` (harmonogram ponowień i status `Failed`). |
 | `ArchitectureTests.cs` | Granice modułów: odwołania między modułami tylko przez `Contracts`, `Domain` i `Contracts` zależą tylko od `SharedKernel`, moduły nie zależą od `Persistence` ani hostów. |
 | `BuyerEmailValidationTests.cs` | Walidacja adresu e-mail kupującego: adresy poprawne i błędne. |
+| `DeliveryPricingOptionsTests.cs` | Opłata za dostawę: najwyżej dwa miejsca po przecinku. |
 | `TestData.cs` | Dane testowe: przykładowe zamówienie i dane osobowe. |
 
 ### `tests/PharmacyReservation.IntegrationTests`
@@ -180,7 +182,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `PaymentWebhookTests.cs` | Webhook płatności: sukces z przekazaniem do apteki, duplikat, błędny podpis, niezgodna kwota, nieudana płatność, endpoint deweloperski. |
 | `RetryPaymentTests.cs` | `POST /orders/{id}/payments`: nowa próba po nieudanej, brak nowej płatności przy ponowieniu `POST /orders`, 404 bez tokenu, 409 dla opłaconego zamówienia. |
 | `GetOrderTests.cs` | `GET /orders/{id}`: dostęp z tokenem, bez tokenu i z cudzym tokenem. |
-| `FailurePathTests.cs` | Ścieżki błędów i współbieżności: sprzeczne zdarzenia płatności, awaria apteki przy `SubmitOrder`, wygasła rezerwacja i token, `[null]` w pozycjach, klucze różniące się wielkością liter, nieaktualna płatność, utrata blokady wpisu. |
+| `FailurePathTests.cs` | Ścieżki błędów i współbieżności: sprzeczne zdarzenia płatności, awaria apteki przy `SubmitOrder`, wygasła rezerwacja i token, `[null]` w pozycjach, klucze różniące się wielkością liter, nieaktualna płatność, utrata blokady wpisu, anulowana płatność, płatność po wygaśnięciu rezerwacji, odrzucenie przez aptekę, cena z trzema miejscami po przecinku. |
 | `OrderConcurrencyTests.cs` | Równoległa zmiana statusu zamówienia — zapisuje się tylko pierwsza (konflikt `Order.Version`). |
 
 ## Pliki konfiguracyjne hostów

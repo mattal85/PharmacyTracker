@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PharmacyReservation.BuildingBlocks.Persistence;
@@ -61,17 +62,22 @@ internal sealed class PlaceOrderHandler(
             order = await ReserveAsync(order, cancellationToken);
         }
 
-        PaymentInitiationResult? payment = null;
-        var reservationExpired = false;
+        string? paymentUrl = null;
+        PaymentState? paymentState = null;
         if (order.Status == OrderStatus.PendingPayment)
         {
             // No payment may start for goods that are no longer held (DesignDoc 4.4).
-            reservationExpired = !await reservations.IsActiveAsync(order.Id, cancellationToken);
-            if (!reservationExpired)
+            if (!await reservations.IsActiveAsync(order.Id, Now, cancellationToken))
+            {
+                paymentState = PaymentState.ReservationExpired;
+            }
+            else
             {
                 // A retry only finishes the interrupted request; a new attempt after a failed payment
                 // is a separate, explicit call (POST /orders/{id}/payments).
-                payment = await payments.ResumeAsync(order.Id, order.TotalAmount, order.Currency, cancellationToken);
+                var payment = await payments.ResumeAsync(order.Id, order.TotalAmount, order.Currency, cancellationToken);
+                paymentUrl = payment.PaymentUrl;
+                paymentState = ToState(payment.Outcome);
             }
         }
 
@@ -80,13 +86,22 @@ internal sealed class PlaceOrderHandler(
             order.Status,
             order.TotalAmount,
             order.Currency,
-            payment?.PaymentUrl,
+            paymentUrl,
             trackingTokens.Generate(order.Id, order.IdempotencyKey),
             order.CancellationReason,
             isNew,
-            payment?.Outcome == PaymentInitiationOutcome.PreviousAttemptFailed,
-            reservationExpired);
+            paymentState);
     }
+
+    private static PaymentState ToState(PaymentInitiationOutcome outcome) => outcome switch
+    {
+        PaymentInitiationOutcome.Started => PaymentState.Ready,
+        PaymentInitiationOutcome.ProviderUnavailable => PaymentState.ProviderUnavailable,
+        PaymentInitiationOutcome.PreviousAttemptFailed => PaymentState.PreviousAttemptFailed,
+        PaymentInitiationOutcome.AlreadyPaid => PaymentState.AlreadyPaid,
+        PaymentInitiationOutcome.UnderReview => PaymentState.UnderReview,
+        _ => throw new UnreachableException($"Unknown payment outcome {outcome}."),
+    };
 
     private async Task<Result<(Order Order, bool IsNew)>> CreateOrderAsync(
         PlaceOrderCommand command,
@@ -174,6 +189,15 @@ internal sealed class PlaceOrderHandler(
         if (products.Any(p => p.Currency != deliveryPricing.Value.Currency))
         {
             return Error.Validation("Order.CurrencyMismatch", "All prices must be in the order currency.");
+        }
+
+        var invalidPrice = products.FirstOrDefault(p => !Order.IsValidAmount(p.UnitPrice));
+        if (invalidPrice is not null)
+        {
+            // Rounding would change the pharmacy's price, so the order is refused instead.
+            return Error.Unprocessable(
+                "Order.UnsupportedPrice",
+                $"The pharmacy price of {invalidPrice.ProductId} has more than two decimal places.");
         }
 
         return items

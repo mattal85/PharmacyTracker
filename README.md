@@ -65,7 +65,7 @@ Plik [`src/Hosts/PharmacyReservation.Api/PharmacyReservation.Api.http`](src/Host
 2. `POST /dev/payments/{externalPaymentId}/complete` — symuluje operatora płatności, który wysyła podpisany webhook. `externalPaymentId` to ostatni segment `PaymentUrl`.
 3. `GET /orders/{orderId}` z nagłówkiem `X-Tracking-Token` — po chwili status zmienia się na `Paid`, a następnie `SubmittedToPharmacy`.
 
-Po nieudanej płatności nową próbę rozpoczyna `POST /orders/{orderId}/payments` z nagłówkiem `X-Tracking-Token`. Ponowienie `POST /orders` z tym samym kluczem nie tworzy nowej płatności (zwraca `paymentFailed: true`), a ponowienie z tym samym kluczem i inną treścią zwraca 422.
+Po nieudanej lub anulowanej płatności nową próbę rozpoczyna `POST /orders/{orderId}/payments` z nagłówkiem `X-Tracking-Token`. Ponowienie `POST /orders` z tym samym kluczem nie tworzy nowej płatności (pole `paymentState` w odpowiedzi mówi, co zrobić dalej), a ponowienie z tym samym kluczem i inną treścią zwraca 422.
 
 Produkty demonstracyjne: `APAP-500-24`, `IBUPROM-200-10`, `RUTINOSCORBIN-150` oraz `DEMO-OUT-OF-STOCK` (zawsze niedostępny).
 

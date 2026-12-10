@@ -53,7 +53,7 @@ Na potrzeby projektu przyjmuję następujące założenia:
 10. Interfejs użytkownika nie jest częścią zakresu projektu.
 11. Szczegóły integracji z apteką, operatorem płatności i przewoźnikiem zależą od udostępnianych przez nich kontraktów API.
 12. System obsługuje wyłącznie produkty dostępne bez recepty, które mogą zostać legalnie dostarczane przez kuriera do domu.
-13. Ceny produktów są cenami brutto. Stawka VAT jest przekazywana przez Pharmacy API dla każdego produktu.
+13. Ceny produktów są cenami brutto z dokładnością do dwóch miejsc po przecinku; dokładniejsze są odrzucane, a nie zaokrąglane. Stawka VAT jest przekazywana przez Pharmacy API dla każdego produktu.
 14. Proces opisany w zadaniu dotyczy jednego produktu. Rozwiązanie uogólnia go na zamówienie z wieloma pozycjami z jednej apteki.
 15. Rezerwacja w aptece jest ważna 15 minut (wartość konfigurowalna). Ten czas wyznacza okno na dokonanie płatności.
 16. Koszt dostawy jest ustalany podczas checkoutu na podstawie konfigurowalnego cennika.
@@ -879,12 +879,13 @@ Operacja płatnicza lub zwrot realizowany przez zewnętrznego operatora.
 | Amount            | decimal       | Kwota.                                                          |
 | Currency          | string        | Waluta.                                                         |
 | FailureReason     | string?       | Przyczyna niepowodzenia zwrócona przez operatora.               |
+| NeedsReview       | bool          | Sprzeczne zdarzenia od operatora; do wyjaśnienia nie powstają nowe próby płatności. |
 | CreatedAt         | DateTime      | Data utworzenia.                                                |
 | UpdatedAt         | DateTime      | Data aktualizacji.                                              |
 
 Jedno zamówienie może posiadać wiele prób płatności (np. po nieudanej pierwszej próbie) oraz zwroty. W danym momencie może jednak istnieć tylko jedna płatność w stanie `Pending` — zapewnia to filtrowany indeks unikalny na `OrderId`, który chroni przed utworzeniem dwóch płatności przy równoległych ponowieniach tego samego żądania.
 
-Nowa próba powstaje dopiero wtedy, gdy poprzednia ma status końcowy `Failed` lub `Canceled` i żadna płatność zamówienia nie zakończyła się sukcesem. Ponawianie żądań nie prowadzi więc do dwóch płatności w toku. Operator może jednak, wbrew wcześniejszej odmowie, potwierdzić płatność, którą uznaliśmy za nieudaną. Takiego zdarzenia nie wolno zgubić ani rozstrzygać automatycznie (klient może właśnie płacić ponownie): wpis `WebhookInbox` otrzymuje status `Failed`, powstaje alert, a operator systemu uzgadnia stan z operatorem płatności i w razie potrzeby zwraca środki. Płatność potwierdzona dla zamówienia już opłaconego lub zamkniętego jest zapisywana jako `Succeeded` i zwracana (8.3).
+Nowa próba powstaje dopiero wtedy, gdy poprzednia ma status końcowy `Failed` lub `Canceled` i żadna płatność zamówienia nie zakończyła się sukcesem. Ponawianie żądań nie prowadzi więc do dwóch płatności w toku. Operator może jednak, wbrew wcześniejszej odmowie, potwierdzić płatność, którą uznaliśmy za nieudaną. Takiego zdarzenia nie wolno zgubić ani rozstrzygać automatycznie (klient może właśnie płacić ponownie): płatność dostaje znacznik `NeedsReview`, który blokuje kolejne próby, wpis `WebhookInbox` otrzymuje status `Failed`, powstaje alert, a operator systemu uzgadnia stan z operatorem płatności i w razie potrzeby zwraca środki. Płatność potwierdzona dla zamówienia już opłaconego lub zamkniętego jest zapisywana jako `Succeeded` i zwracana (8.3).
 
 Rekordy `Payment` są chronione przed równoległym nadpisaniem przez techniczny token współbieżności (`rowversion`): dwa różne zdarzenia tej samej płatności przetwarzane jednocześnie nie mogą oba się zapisać.
 
@@ -1125,6 +1126,7 @@ erDiagram
         decimal Amount
         string Currency
         string FailureReason
+        bool NeedsReview
         DateTime CreatedAt
         DateTime UpdatedAt
     }
@@ -1620,7 +1622,8 @@ Przykładowy kod (.NET 10, ASP.NET Core minimal API, EF Core, SQL Server) obejmu
 | Element | Opis |
 |---|---|
 | `POST /orders` | Snapshot cen z apteki → zamówienie w stanie `Reserving` → atomowa rezerwacja → `PendingPayment` → inicjowanie płatności. Zwraca `PaymentUrl` i token śledzenia. Ponowienie z tym samym kluczem wznawia przerwany krok, ale nie tworzy nowej płatności po nieudanej. Ponowienie z inną treścią zwraca 422. Adres e-mail kupującego jest sprawdzany składniowo (bez spacji, domena z rozszerzeniem); błędny kończy się odpowiedzią 400. Istnienie skrzynki nie jest weryfikowane. |
-| `POST /orders/{id}/payments` | Nowa próba płatności po nieudanej; wymaga nagłówka `X-Tracking-Token`, zamówienie musi być w `PendingPayment` i mieć ważną rezerwację (w przeciwnym razie 409). Wznawia istniejącą płatność `Pending` zamiast tworzyć drugą. Po wygaśnięciu rezerwacji płatności nie rozpoczyna też ponowienie `POST /orders` (`reservationExpired: true`). |
+| `POST /orders/{id}/payments` | Nowa próba płatności po nieudanej lub anulowanej; wymaga nagłówka `X-Tracking-Token`, zamówienie musi być w `PendingPayment`, mieć ważną rezerwację i żadnej płatności do wyjaśnienia (w przeciwnym razie 409). Wznawia istniejącą płatność `Pending` zamiast tworzyć drugą. |
+| Pole `paymentState` | Odpowiedź `POST /orders` dla zamówienia w `PendingPayment` mówi, co dalej: `Ready`, `ProviderUnavailable` (ponów to samo żądanie), `PreviousAttemptFailed`, `ReservationExpired`, `AlreadyPaid`, `UnderReview`. |
 | `POST /webhooks/payments` | Weryfikacja podpisu HMAC i zapis w `WebhookInbox`. |
 | Inbox Worker | Weryfikacja kwoty i waluty, `Payment = Succeeded`, `Order = Paid`, wpis Outbox — w jednej transakcji. |
 | Outbox Worker | Wiadomość `SubmitOrder`: przekazanie zamówienia do apteki, `Reservation = Consumed`, `Order = SubmittedToPharmacy`. |
@@ -1663,9 +1666,11 @@ CQRS jest zrealizowany bez biblioteki mediatora: komendy i zapytania mają włas
 | Klucz zapisany przed wywołaniem (8.1) | `Reservation` i `Payment` są zapisywane w bazie przed wywołaniem zewnętrznego API. |
 | WebhookInbox (8.2) | Złożony indeks unikalny (`Source`, `ExternalEventId`); przetwarzanie asynchroniczne przez Workera. |
 | Transactional Outbox (8.2) | `OutboxMessage` zapisywany w tej samej transakcji co `Order = Paid`. |
-| Wiele instancji Workera (10.2) | Wpisy pobierane pojedynczo z `UPDLOCK, READPAST` i blokadą `LockedUntil`. `LockedUntil` jest tokenem współbieżności, więc Worker, który utracił blokadę, nie zapisze wyniku. |
+| Wiele instancji Workera (10.2) | Wpisy pobierane pojedynczo z `UPDLOCK, READPAST` i blokadą `LockedUntil`, w kilku równoległych pętlach na procesor (`Messaging:Concurrency`, domyślnie 4). `LockedUntil` jest tokenem współbieżności, więc Worker, który utracił blokadę, nie zapisze wyniku. |
 | Ponowienia i błędy trwałe (8.5) | Exponential backoff do 5 minut, domyślnie 50 prób. Wpis, który trafia w `Failed` (wyczerpane próby lub błąd biznesowy), jest logowany jako `Error`. |
-| Sprzeczne zdarzenia płatności (5.8) | Sukces po wcześniejszej porażce zostawia wpis Inbox jako `Failed` dla operatora; porażka po sukcesie i powtórzenia są ignorowane. |
+| Sprzeczne zdarzenia płatności (5.8) | Sukces po wcześniejszej porażce lub anulowaniu oznacza płatność `NeedsReview` (blokuje nowe próby) i zostawia wpis Inbox jako `Failed` dla operatora; porażka po sukcesie i powtórzenia są ignorowane. |
+| Kwoty | Ceny apteki i opłata za dostawę z więcej niż dwoma miejscami po przecinku są odrzucane (422 lub błąd startu), bo baza zaokrągliłaby je, a webhook nie zgodziłby się kwotą. |
+| Odrzucenie przez aptekę (4.5, 8.3) | `SubmitOrderResult` rozróżnia przyjęcie i odmowę; odmowa nie jest ponawiana. |
 | Współbieżność (4.4) | `Order.Version` i `Payment.RowVersion` jako tokeny współbieżności; konflikt w Workerze to wyjątek, więc wpis Inbox/Outbox jest ponawiany na świeżym stanie. Filtrowany indeks unikalny — jedna płatność `Pending` na zamówienie. |
 | Klucze porównywane binarnie | `Order.IdempotencyKey` i `WebhookInbox.ExternalEventId` mają kolację `BIN2`, więc wielkość liter ma znaczenie. |
 | Token śledzenia (9.3) | HMAC z identyfikatora zamówienia i klucza idempotencji; w bazie przechowywany jest wyłącznie skrót SHA-256. |
@@ -1677,12 +1682,12 @@ CQRS jest zrealizowany bez biblioteki mediatora: komendy i zapytania mają włas
 - Nie ma koszyka — pozycje zamówienia są przekazywane w treści `POST /orders`.
 - Nie ma endpointu `POST /orders/{orderId}/cancel` (3.5). Anulowanie wymagałoby zwolnienia rezerwacji w aptece, które nie jest zaimplementowane.
 - Model danych nie zawiera snapshotu apteki (`PharmacyName`, `PharmacyAddress`) ani cech produktu (`Strength`, `Form`, `PackageSize`, `Gtin`) z 5.3 i 5.5 — fałszywa apteka ich nie udostępnia.
-- Webhook płatności nie jest sprawdzany pod kątem okna czasowego (4.4) — chroni go podpis i unikalność `ExternalEventId`. Nie ma retencji Inbox/Outbox (5.11.3), anulowania płatności `Pending` przy wygaśnięciu ani zwrotu spóźnionej płatności.
+- Webhook płatności nie jest sprawdzany pod kątem okna czasowego (4.4) — chroni go podpis i unikalność `ExternalEventId`. Nie ma retencji Inbox/Outbox (5.11.3), anulowania płatności `Pending` przy wygaśnięciu ani wykonywania zwrotów.
 - Sekret tokenów śledzenia jest w konfiguracji, bez magazynu sekretów i rotacji z okresem przejściowym (9.3).
 - Koszt dostawy to jedna stała opłata z konfiguracji (`DeliveryPricing`) zamiast cennika (założenie 16).
 - Pharmacy API i Payment Provider API są zastąpione implementacjami w pamięci (`FakePharmacyClient`, `FakePaymentClient`). Timeout wywołań jest zaimplementowany, ale retry z circuit breakerem (8.5) nie — byłby konfigurowany na `HttpClient` rzeczywistych adapterów.
 - Poza zakresem pozostają: wygaszanie rezerwacji (8.4), uzgadnianie stanu (8.6), zwroty płatności, dostawa, śledzenie kuriera i SignalR.
-- Spóźniona płatność dla zamówienia w stanie innym niż `PendingPayment` jest tylko logowana (docelowo: `Refunding`).
+- Płatność dokonana po wygaśnięciu rezerwacji (według czasu operatora) i zamówienie odrzucone przez aptekę przechodzą do `Refunding`, ale sam zwrot nie jest zaimplementowany — wymaga operatora. Przy odrzuceniu przez aptekę nie ma ponownej próby rezerwacji (8.3). Płatność dla zamówienia w innym stanie niż `PendingPayment` jest tylko logowana.
 - Nie ma rate limitingu ani limitów nieopłaconych zamówień (9.4), więc anonimowe `POST /orders` może zablokować stan magazynowy.
 - Nie ma alertów ani narzędzia dla operatora: wpisy `Failed` są widoczne w logach i w bazie, a ich ponowne przetworzenie wymaga ręcznej zmiany statusu.
 - Nowa próba płatności i potwierdzenie poprzedniej nie są serializowane. Pozostaje bardzo wąskie okno: inna próba musiałaby powstać i zostać opłacona pomiędzy odczytem płatności a zapisem nowej.
@@ -1695,7 +1700,7 @@ CQRS jest zrealizowany bez biblioteki mediatora: komendy i zapytania mają włas
 
 - **Testy jednostkowe** — maszyna stanów zamówienia, weryfikacja podpisu webhooka, token śledzenia, atomowość i idempotencja fałszywej apteki, harmonogram ponowień Inbox/Outbox.
 - **Testy architektury** — moduły korzystają z innych modułów wyłącznie przez ich projekty `Contracts`; projekty `Domain` i `Contracts` zależą tylko od `SharedKernel`; moduły nie zależą od `Persistence` ani hostów.
-- **Testy integracyjne** — host `Api` z procesorami Inbox/Outbox dołączonymi w tym samym procesie i SQL Server uruchamianym przez Testcontainers: happy path, idempotencja (także przy równoległych żądaniach), ponowienie z inną treścią (422), brak towaru, timeout apteki z późniejszym ponowieniem, walidacja, webhook poprawny / zduplikowany / z błędnym podpisem / z niezgodną kwotą / nieudana płatność, nowa próba płatności po nieudanej (oraz brak nowej płatności przy ponowieniu `POST /orders`), równoległa zmiana statusu zamówienia (konflikt `Order.Version`), zdarzenia płatności w złej kolejności, awaria apteki przy `SubmitOrder`, wygasła rezerwacja, utrata blokady wpisu przez Workera, nieaktualna kopia płatności, dostęp do zamówienia bez tokenu, z cudzym i z wygasłym tokenem. Testy nie uruchamiają dwóch procesów Workera jednocześnie.
+- **Testy integracyjne** — host `Api` z procesorami Inbox/Outbox dołączonymi w tym samym procesie i SQL Server uruchamianym przez Testcontainers: happy path, idempotencja (także przy równoległych żądaniach), ponowienie z inną treścią (422), brak towaru, timeout apteki z późniejszym ponowieniem, walidacja, webhook poprawny / zduplikowany / z błędnym podpisem / z niezgodną kwotą / nieudana płatność, nowa próba płatności po nieudanej (oraz brak nowej płatności przy ponowieniu `POST /orders`), równoległa zmiana statusu zamówienia (konflikt `Order.Version`), zdarzenia płatności w złej kolejności, awaria apteki przy `SubmitOrder` i odrzucenie zamówienia przez aptekę, anulowana płatność, płatność po wygaśnięciu rezerwacji, cena z trzema miejscami po przecinku, wygasła rezerwacja, utrata blokady wpisu przez Workera, nieaktualna kopia płatności, dostęp do zamówienia bez tokenu, z cudzym i z wygasłym tokenem. Testy nie uruchamiają dwóch procesów Workera jednocześnie.
 
 ---
 

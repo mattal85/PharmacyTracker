@@ -36,6 +36,11 @@ internal sealed class PaymentService(
             .Where(p => p.OrderId == orderId && p.Type == PaymentType.Payment)
             .ToListAsync(cancellationToken);
 
+        if (attempts.Any(p => p.NeedsReview))
+        {
+            return new PaymentInitiationResult(PaymentInitiationOutcome.UnderReview);
+        }
+
         // The webhook may have confirmed a payment after the caller read the order status.
         if (attempts.Any(p => p.Status == PaymentStatus.Succeeded))
         {

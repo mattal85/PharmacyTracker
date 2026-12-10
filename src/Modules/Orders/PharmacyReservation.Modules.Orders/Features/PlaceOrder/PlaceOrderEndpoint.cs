@@ -66,10 +66,7 @@ internal static class PlaceOrderEndpoint
     }
 }
 
-/// <param name="PaymentFailed">
-/// True when the previous payment attempt failed. A retry of <c>POST /orders</c> does not start a new one;
-/// the client calls <c>POST /orders/{orderId}/payments</c> instead.
-/// </param>
+/// <param name="PaymentState">Tells the client what to do next while the order awaits payment.</param>
 public sealed record PlaceOrderResponse(
     Guid OrderId,
     OrderStatus Status,
@@ -78,8 +75,7 @@ public sealed record PlaceOrderResponse(
     string? PaymentUrl,
     string TrackingToken,
     string? CancellationReason,
-    bool PaymentFailed,
-    bool ReservationExpired)
+    PaymentState? PaymentState)
 {
     internal static PlaceOrderResponse From(PlaceOrderResult result) => new(
         result.OrderId,
@@ -89,8 +85,7 @@ public sealed record PlaceOrderResponse(
         result.PaymentUrl,
         result.TrackingToken,
         result.CancellationReason,
-        result.PaymentFailed,
-        result.ReservationExpired);
+        result.PaymentState);
 }
 
 public sealed record PlaceOrderRequest

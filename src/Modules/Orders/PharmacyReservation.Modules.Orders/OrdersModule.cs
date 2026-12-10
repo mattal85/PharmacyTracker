@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using PharmacyReservation.BuildingBlocks.Cqrs;
 using PharmacyReservation.BuildingBlocks.Messaging;
 using PharmacyReservation.Modules.Orders.Contracts;
+using PharmacyReservation.Modules.Orders.Domain;
 using PharmacyReservation.Modules.Orders.Features.GetOrder;
 using PharmacyReservation.Modules.Orders.Features.PlaceOrder;
 using PharmacyReservation.Modules.Orders.Features.RetryPayment;
@@ -28,6 +29,7 @@ public static class OrdersModule
         services.AddOptions<DeliveryPricingOptions>()
             .Bind(configuration.GetSection(DeliveryPricingOptions.SectionName))
             .ValidateDataAnnotations()
+            .Validate(o => Order.IsValidAmount(o.Fee), "DeliveryPricing:Fee must have at most two decimal places.")
             .ValidateOnStart();
         services.AddOptions<TrackingTokenOptions>()
             .Bind(configuration.GetSection(TrackingTokenOptions.SectionName))

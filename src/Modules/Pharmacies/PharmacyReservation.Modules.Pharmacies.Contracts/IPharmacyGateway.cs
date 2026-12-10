@@ -59,4 +59,12 @@ public sealed record ReserveItemsResult(
         new(ReserveItemsOutcome.Rejected, null, null, reason);
 }
 
-public sealed record SubmitOrderResult(string ExternalOrderId);
+/// <summary>A rejection is final (e.g. the reservation is gone); technical failures throw instead.</summary>
+public sealed record SubmitOrderResult(string? ExternalOrderId, string? RejectionReason)
+{
+    public bool IsAccepted => RejectionReason is null;
+
+    public static SubmitOrderResult Accepted(string externalOrderId) => new(externalOrderId, null);
+
+    public static SubmitOrderResult Rejected(string reason) => new(null, reason);
+}

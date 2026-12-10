@@ -33,6 +33,26 @@ public sealed class OrderTests
         Assert.Equal(Order.MaxReasonLength, order.StatusHistory[^1].Reason!.Length);
     }
 
+    [Theory]
+    [InlineData(12.995, 14.99)]
+    [InlineData(12.99, 14.995)]
+    public void Create_WithMoreThanTwoDecimals_Throws(double price, double fee)
+    {
+        Assert.Throws<ArgumentException>(() => Order.Create(
+            Guid.CreateVersion7(),
+            Guid.CreateVersion7(),
+            customerId: null,
+            "key-1",
+            "REQUEST-HASH",
+            [new OrderLine("APAP", "Apap", (decimal)price, 0.08m, 1)],
+            (decimal)fee,
+            "PLN",
+            TestData.PersonalData(),
+            "HASH",
+            TestData.Now.AddDays(30),
+            TestData.Now));
+    }
+
     [Fact]
     public void Create_WithoutItems_Throws()
     {

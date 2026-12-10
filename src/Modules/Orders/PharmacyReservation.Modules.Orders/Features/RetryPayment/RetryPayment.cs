@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PharmacyReservation.BuildingBlocks.Http;
@@ -49,7 +49,7 @@ internal sealed class RetryPaymentHandler(
                 $"The order is {order.Status}; a payment can be retried only while it is {OrderStatus.PendingPayment}.");
         }
 
-        if (!await reservations.IsActiveAsync(command.OrderId, cancellationToken))
+        if (!await reservations.IsActiveAsync(command.OrderId, timeProvider.GetUtcNow().UtcDateTime, cancellationToken))
         {
             return Error.Conflict("Order.ReservationExpired", "The reservation has expired. Place a new order.");
         }
@@ -63,6 +63,8 @@ internal sealed class RetryPaymentHandler(
                 Error.Unavailable("Payment.ProviderUnavailable", "The payment provider is temporarily unavailable. Please try again."),
             PaymentInitiationOutcome.AlreadyPaid =>
                 Error.Conflict("Order.NotAwaitingPayment", "The order has already been paid."),
+            PaymentInitiationOutcome.UnderReview =>
+                Error.Conflict("Payment.UnderReview", "An earlier payment is being checked. Do not pay again."),
             _ => throw new UnreachableException($"RetryAsync returned {payment.Outcome}."),
         };
     }

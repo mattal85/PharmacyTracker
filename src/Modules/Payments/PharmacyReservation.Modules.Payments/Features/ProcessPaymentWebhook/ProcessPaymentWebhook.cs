@@ -55,9 +55,15 @@ internal sealed class ProcessPaymentWebhookHandler(
             // automatically (the customer may already be paying again), and it must not disappear.
             if (payload.EventType == PaymentWebhookEventTypes.Succeeded && payment.Status != PaymentStatus.Succeeded)
             {
-                return Error.Conflict(
-                    "Payment.SucceededAfterFailure",
-                    $"Provider reports success for payment {payment.Id} of order {payment.OrderId}, which is {payment.Status}.");
+                var error = $"Payment.SucceededAfterFailure: provider reports success for payment {payment.Id} " +
+                    $"of order {payment.OrderId}, which is {payment.Status}.";
+                logger.LogError("Operator attention needed. {Error}", error);
+
+                // Saved here rather than returned as a failed Result, which would discard the flag.
+                payment.FlagForReview(now);
+                message.MarkFailedPermanently(error);
+                await dbContext.SaveChangesAsync(cancellationToken);
+                return Unit.Value;
             }
 
             // A repeated or out-of-order event that changes nothing.
@@ -72,12 +78,17 @@ internal sealed class ProcessPaymentWebhookHandler(
             {
                 case PaymentWebhookEventTypes.Succeeded:
                     payment.MarkSucceeded(now);
-                    await orderPaymentEvents.PaymentSucceededAsync(payment.OrderId, cancellationToken);
+                    await orderPaymentEvents.PaymentSucceededAsync(payment.OrderId, payload.OccurredAt, cancellationToken);
                     break;
 
                 case PaymentWebhookEventTypes.Failed:
                     // The order stays PendingPayment: the customer may retry until the reservation expires.
                     payment.MarkFailed("Payment rejected by provider.", now);
+                    break;
+
+                case PaymentWebhookEventTypes.Canceled:
+                    // Closes the attempt, so the customer can start a new one instead of getting a dead URL.
+                    payment.MarkCanceled(now);
                     break;
 
                 default:

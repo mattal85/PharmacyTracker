@@ -54,10 +54,10 @@ internal sealed class ReservationService(
         }
     }
 
-    public async Task<bool> IsActiveAsync(Guid orderId, CancellationToken cancellationToken)
+    public async Task<bool> IsActiveAsync(Guid orderId, DateTime at, CancellationToken cancellationToken)
     {
         var reservation = await GetLatestAsync(orderId, cancellationToken);
-        return reservation.Status == ReservationStatus.Confirmed && reservation.ExpiresAt > Now;
+        return reservation.Status == ReservationStatus.Confirmed && reservation.ExpiresAt > at;
     }
 
     public async Task<string?> GetConfirmedExternalReservationIdAsync(Guid orderId, CancellationToken cancellationToken)

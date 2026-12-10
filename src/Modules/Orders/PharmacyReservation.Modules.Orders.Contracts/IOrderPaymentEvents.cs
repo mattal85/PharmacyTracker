@@ -6,5 +6,6 @@ namespace PharmacyReservation.Modules.Orders.Contracts;
 /// </summary>
 public interface IOrderPaymentEvents
 {
-    Task PaymentSucceededAsync(Guid orderId, CancellationToken cancellationToken);
+    /// <param name="paidAt">When the customer paid, according to the provider (not when the webhook was processed).</param>
+    Task PaymentSucceededAsync(Guid orderId, DateTime paidAt, CancellationToken cancellationToken);
 }

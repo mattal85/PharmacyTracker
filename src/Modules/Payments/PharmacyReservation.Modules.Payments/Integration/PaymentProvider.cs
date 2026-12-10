@@ -44,6 +44,7 @@ public static class PaymentWebhookEventTypes
 {
     public const string Succeeded = "payment.succeeded";
     public const string Failed = "payment.failed";
+    public const string Canceled = "payment.canceled";
 }
 
 /// <summary>HMAC-SHA256 signature of the raw webhook body, sent as <c>X-Signature: sha256=&lt;hex&gt;</c>.</summary>
