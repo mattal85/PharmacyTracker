@@ -1606,7 +1606,7 @@ Przykładowy kod (.NET 10, ASP.NET Core minimal API, EF Core, SQL Server) obejmu
 
 | Element | Opis |
 |---|---|
-| `POST /orders` | Snapshot cen z apteki → zamówienie w stanie `Reserving` → atomowa rezerwacja → `PendingPayment` → inicjowanie płatności. Zwraca `PaymentUrl` i token śledzenia. Ponowienie z tym samym kluczem wznawia przerwany krok, ale nie tworzy nowej płatności po nieudanej. Ponowienie z inną treścią zwraca 422. |
+| `POST /orders` | Snapshot cen z apteki → zamówienie w stanie `Reserving` → atomowa rezerwacja → `PendingPayment` → inicjowanie płatności. Zwraca `PaymentUrl` i token śledzenia. Ponowienie z tym samym kluczem wznawia przerwany krok, ale nie tworzy nowej płatności po nieudanej. Ponowienie z inną treścią zwraca 422. Adres e-mail kupującego jest sprawdzany składniowo (bez spacji, domena z rozszerzeniem); błędny kończy się odpowiedzią 400. Istnienie skrzynki nie jest weryfikowane. |
 | `POST /orders/{id}/payments` | Nowa próba płatności po nieudanej; wymaga nagłówka `X-Tracking-Token`, zamówienie musi być w `PendingPayment` (w przeciwnym razie 409). Wznawia istniejącą płatność `Pending` zamiast tworzyć drugą. |
 | `POST /webhooks/payments` | Weryfikacja podpisu HMAC i zapis w `WebhookInbox`. |
 | Inbox Worker | Weryfikacja kwoty i waluty, `Payment = Succeeded`, `Order = Paid`, wpis Outbox — w jednej transakcji. |

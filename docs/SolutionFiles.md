@@ -167,6 +167,7 @@ Infrastruktura techniczna wspólna dla modułów.
 | `SecurityTests.cs` | `WebhookSignatureTests` (podpis HMAC webhooka) i `TrackingTokenServiceTests` (deterministyczność, skrót, porównanie tokenu). |
 | `InfrastructureTests.cs` | `FakePharmacyClientTests` (atomowość i idempotencja rezerwacji) oraz `ProcessableMessageTests` (harmonogram ponowień i status `Failed`). |
 | `ArchitectureTests.cs` | Granice modułów: odwołania między modułami tylko przez `Contracts`, `Domain` i `Contracts` zależą tylko od `SharedKernel`, moduły nie zależą od `Persistence` ani hostów. |
+| `BuyerEmailValidationTests.cs` | Walidacja adresu e-mail kupującego: adresy poprawne i błędne. |
 | `TestData.cs` | Dane testowe: przykładowe zamówienie i dane osobowe. |
 
 ### `tests/PharmacyReservation.IntegrationTests`

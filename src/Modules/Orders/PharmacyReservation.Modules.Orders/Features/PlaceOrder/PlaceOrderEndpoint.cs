@@ -149,7 +149,13 @@ public sealed record BuyerRequest
     [Required, StringLength(100)]
     public string LastName { get; init; } = "";
 
-    [Required, EmailAddress, StringLength(200)]
+    // [EmailAddress] only checks for an '@' inside the text, so the pattern also requires a domain with a TLD.
+    // It rejects spaces and misplaced dots and allows non-ASCII letters (e.g. Polish domains).
+    private const string EmailPattern =
+        @"^[^@\s.,;:<>()\[\]\\""]+(\.[^@\s.,;:<>()\[\]\\""]+)*@([\p{L}\p{N}]([\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(\p{L}{2,63}|xn--[a-zA-Z0-9-]{2,59})$";
+
+    [Required, StringLength(200)]
+    [RegularExpression(EmailPattern, ErrorMessage = "The Email field is not a valid e-mail address.")]
     public string Email { get; init; } = "";
 
     [Required, Phone, StringLength(30)]
